@@ -17,3 +17,8 @@
 ## 2.9 Leverage editor tools (GitHub Actions extension/YAML schema completion, IntelliSense metadata, validation) to efficiently create and maintain workflows.
 
 # 3. Manage workflow execution and outputs
+
+## 3.1 Configure caching and artifact management; apply retention policies via REST APIs (logs, artifacts, workflow executions) at the organization/repository level.
+## 3.2 Pass data between jobs and steps (artifacts, outputs, environment files via GITHUB_ENV and GITHUB_OUTPUT, reusable workflow outputs).
+## 3.3 Generate job summaries using GITHUB_STEP_SUMMARY for advanced Markdown reporting (test results, coverage, links).
+## 3.4 Add workflow status badges and environment protections.

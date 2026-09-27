@@ -1,6 +1,6 @@
 # 1. Configure workflow triggers and events
 
-## 1.1 Configure workflows to run on
+## 1.1 Configure workflows to run on:
 ### scheduled
 ### manual
 ### webhook

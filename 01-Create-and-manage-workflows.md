@@ -22,11 +22,23 @@
 ### 2.4.1 for dependent services (databases, queues); 
 ### 2.4.2 configure ports, health checks, and container options.
 
-## 2.5 Use strategy and matrix to generate job variations (operating system, language/runtime versions); apply include/exclude; control fail-fast and max-parallel; optimize matrix size for cost and performance; consider changes in the runner image (Ubuntu 20.04 decommissioning, migration to windows-latest with Windows Server 2025).
+## 2.5 Use strategy and matrix
+### 2.5.1 to generate job variations (operating system, language/runtime versions); 
+### 2.5.2 apply include/exclude; 
+### 2.5.3 control fail-fast and max-parallel; 
+### 2.5.4 optimize matrix size for cost and performance; 
+### 2.5.5 consider changes in the runner image (Ubuntu 20.04 decommissioning, migration to windows-latest with Windows Server 2025).
 
 ## 2.6 Implement anchors and YAML aliases (&, * and merge <<) to reuse repeated mappings/steps in a single workflow file.
-## 2.7 Use predefined contexts (github, runner, env, vars, secrets, inputs, matrix, needs, strategy, job, steps, github.event, github.ref) to access workflow, repository, and runtime metadata; understand the behavior of immutable actions and the requirements for version pinning.
-## 2.8 Evaluate expressions with reference contexts ${{ }}; distinguish between static workflow processing versus runtime evaluation; prevent secret leaks in logs and expressions.
+
+## 2.7 Use predefined contexts (github, runner, env, vars, secrets, inputs, matrix, needs, strategy, job, steps, github.event, github.ref) 
+### 2.7.1 to access workflow, repository, and runtime metadata; 
+### 2.7.2 understand the behavior of immutable actions and the requirements for version pinning.
+
+## 2.8 Evaluate expressions with reference contexts ${{ }}; 
+### 2.8.1 distinguish between static workflow processing versus runtime evaluation; 
+### 2.8.2 prevent secret leaks in logs and expressions.
+
 ## 2.9 Leverage editor tools (GitHub Actions extension/YAML schema completion, IntelliSense metadata, validation) to efficiently create and maintain workflows.
 
 # 3. Manage workflow execution and outputs

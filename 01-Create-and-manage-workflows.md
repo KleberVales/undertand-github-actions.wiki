@@ -956,6 +956,373 @@ curl -X POST \
 
 ### 1.1.4 Repository events
 
+
+
+## Overview
+
+Repository events are the heartbeat of GitHub Actions. They allow workflows to respond automatically to activities happening within a repository—code pushes, pull requests, issues, releases, and more. Unlike scheduled workflows that run on a timer or manual workflows that require human intervention, repository events make your automation **event-driven**, reacting instantly to changes in your project. This is the most common and powerful category of triggers in GitHub Actions.
+
+---
+
+## 1. What Are Repository Events?
+
+Repository events are **specific activities** that occur in a GitHub repository—such as pushing code, opening a pull request, creating an issue, or publishing a release . When these activities happen, GitHub generates an event that can trigger workflows if configured to listen for it.
+
+**Key characteristics:**
+
+- Events are defined using the `on:` clause in workflow YAML .
+- Most repository events have **activity types** that let you narrow the trigger to specific actions .
+- Many events support **filters** (branches, tags, paths) for fine-grained control .
+- Workflows triggered by repository events run on the **branch or commit** associated with the event.
+
+**Common repository events:**
+
+| Event | Trigger | Common Use Case |
+|-------|---------|-----------------|
+| `push` | Code pushed to a branch | CI/CD, automated testing  |
+| `pull_request` | PR opened, updated, or merged | Code review automation, testing  |
+| `release` | Release published | Deploy to production  |
+| `create` | Branch or tag created | Initialize environments  |
+| `delete` | Branch or tag deleted | Cleanup resources  |
+| `issues` | Issue created or modified | Triage automation  |
+| `issue_comment` | Comment on issue/PR | ChatOps, bot commands  |
+| `workflow_run` | Another workflow completes | Chained workflows  |
+
+---
+
+## 2. Basic Syntax
+
+To trigger a workflow on repository events, add the event name to the `on:` section:
+
+```yaml
+name: Repository Event Workflow
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "Triggered by ${{ github.event_name }}"
+```
+
+You can also use list syntax for multiple events:
+
+```yaml
+on: [push, pull_request]
+```
+
+When **any** of the specified events occurs, the workflow runs .
+
+---
+
+## 3. Activity Types: Narrowing the Trigger
+
+Many repository events have multiple **activity types**—different actions that can occur for the same event category . For example, a pull request can be `opened`, `closed`, `synchronize`d (updated), `reopened`, and more.
+
+Use the `types` keyword to specify which activity types should trigger the workflow:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+```
+
+This workflow runs when a PR is opened, updated, or reopened—but **not** when it is merely labeled or assigned .
+
+**Important:** If you specify `types`, only those activity types trigger the workflow. If you omit `types`, the workflow runs on the default activity types for that event .
+
+### Common Activity Types by Event
+
+| Event | Common Activity Types |
+|-------|----------------------|
+| `pull_request` | `opened`, `synchronize`, `reopened`, `closed`, `labeled` |
+| `issues` | `opened`, `edited`, `closed`, `labeled`, `assigned`  |
+| `issue_comment` | `created`, `edited`, `deleted`  |
+| `release` | `published`, `created`, `edited`, `deleted` |
+| `workflow_run` | `completed`, `requested`, `in_progress`  |
+
+---
+
+## 4. Filters: Controlling When Workflows Run
+
+Filters allow you to constrain workflows to specific branches, tags, or file paths. This is essential for avoiding unnecessary runs and targeting the right code.
+
+### 4.1 Branch Filters
+
+Use `branches` or `branches-ignore` to control which branches trigger the workflow:
+
+```yaml
+on:
+  push:
+    branches:
+      - main
+      - 'releases/**'
+```
+
+This workflow runs only when pushing to `main` or branches starting with `releases/` .
+
+**Key rules:**
+- You **cannot** use both `branches` and `branches-ignore` for the same event .
+- To include and exclude patterns, use `!` for exclusions within `branches`:
+
+```yaml
+branches:
+  - 'releases/**'
+  - '!releases/**-alpha'
+```
+
+Pattern order matters: a negative pattern after a positive match excludes the ref; a positive pattern after a negative match re-includes it .
+
+### 4.2 Path Filters
+
+Use `paths` or `paths-ignore` to trigger workflows only when specific files change:
+
+```yaml
+on:
+  push:
+    paths:
+      - 'src/**'
+      - '!src/docs/**'
+```
+
+This runs only when files in `src/` change, but **not** when only documentation files change .
+
+**Important:** If both `branches` and `paths` are defined, the workflow runs only when **both** filters are satisfied .
+
+**Path comparison behavior:**
+- **Pull requests:** Uses three-dot diff comparing the topic branch to the merge base .
+- **Push to existing branch:** Uses two-dot diff comparing head and base SHAs .
+- **Push to new branch:** Compares against the parent of the deepest pushed commit .
+
+**Diff limitation:** The file diff is limited to **300 files**. If changes beyond the first 300 don't match, the workflow won't run .
+
+### 4.3 Tag Filters
+
+For `push` events, you can also filter by tags:
+
+```yaml
+on:
+  push:
+    tags:
+      - 'v1.*'
+      - 'v2.*'
+```
+
+This runs only when pushing tags matching `v1.*` or `v2.*` .
+
+---
+
+## 5. Common Repository Events in Depth
+
+### 5.1 `push`
+
+The most fundamental event—triggers when commits are pushed to a branch .
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths: ['src/**']
+```
+
+**Context available:** `github.ref`, `github.sha`, `github.actor`, commit details.
+
+**Use cases:** CI pipelines, linting, testing, deployments to staging.
+
+### 5.2 `pull_request`
+
+Triggers when PR activity occurs. Default activity types are `opened`, `synchronize`, and `reopened` .
+
+```yaml
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+```
+
+**Security note:** For PRs from forks, the `GITHUB_TOKEN` is read-only, and secrets are not available. Use `pull_request_target` with caution for privileged operations .
+
+**Use cases:** Automated testing, code review bots, labeling, preview deployments.
+
+### 5.3 `issues` and `issue_comment`
+
+Trigger on issue creation, modification, and comments .
+
+```yaml
+on:
+  issues:
+    types: [opened, labeled]
+  issue_comment:
+    types: [created]
+```
+
+**Tip:** The `issue_comment` event fires for both issues and pull requests. Use `github.event.issue.pull_request` to distinguish :
+
+```yaml
+jobs:
+  pr_comment:
+    if: ${{ github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+```
+
+**Use cases:** Issue triage, ChatOps commands, automated responses.
+
+### 5.4 `workflow_run`
+
+Triggers when **another workflow** completes or is requested .
+
+```yaml
+on:
+  workflow_run:
+    workflows: ["Build"]
+    types: [completed]
+```
+
+**Critical security note:** Workflows triggered by `workflow_run` have access to secrets and write tokens **even if the triggering workflow did not**. This is powerful but dangerous if running untrusted code .
+
+**Chaining limit:** You cannot chain more than **three levels** of workflows via `workflow_run` .
+
+**Use cases:** Post-processing, privileged operations after untrusted builds, artifact deployment.
+
+---
+
+## 6. Real-World Examples
+
+### 6.1 CI Pipeline on Push and PR
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      - run: npm test
+```
+
+### 6.2 Deploy on Release
+
+```yaml
+name: Deploy to Production
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./deploy.sh ${{ github.event.release.tag_name }}
+```
+
+### 6.3 Issue Triage Bot
+
+```yaml
+name: Issue Triage
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label new issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.addLabels({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              labels: ['needs-triage']
+            })
+```
+
+---
+
+## 7. Security Considerations
+
+### 7.1 Fork PR Security
+
+For `pull_request` events from forks:
+- `GITHUB_TOKEN` is **read-only**.
+- Secrets are **not available**.
+- This prevents malicious PRs from stealing credentials .
+
+For privileged operations on PRs, use `pull_request_target`, but **never checkout and run untrusted code** with this trigger.
+
+### 7.2 `workflow_run` Privilege Escalation
+
+Workflows triggered by `workflow_run` have **write access and secrets** even if the triggering workflow was unprivileged. This enables secure patterns (build unprivileged → deploy privileged) but requires careful handling of artifacts .
+
+### 7.3 Path Filter Bypass
+
+Path filters only evaluate the **first 300 changed files** in a diff. A PR could theoretically hide malicious changes beyond this limit . Be aware of this when relying on path filters for security.
+
+---
+
+## 8. Hands-On Exercise
+
+**Task:** Create a workflow named `Smart CI` that:
+
+1. Runs on `push` to `main` and on `pull_request` targeting `main`.
+2. Only triggers when files in `src/` or `package.json` change.
+3. On pull requests, runs only when opened, synchronized, or reopened.
+4. Prints the event name and the branch/ref.
+
+<details>
+<summary>Solution</summary>
+
+```yaml
+name: Smart CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'package.json'
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'src/**'
+      - 'package.json'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show trigger info
+        run: |
+          echo "Event: ${{ github.event_name }}"
+          echo "Ref: ${{ github.ref }}"
+          echo "SHA: ${{ github.sha }}"
+```
+</details>
+
+---
+
 ## 1.2 Choose the appropriate scope, permissions, and events for workflow automation.
 
 ## 1.3 Define and validate 

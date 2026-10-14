@@ -266,6 +266,365 @@ Scheduled workflows in **public repositories consume Actions minutes** just like
 ---
 
 ### 1.1.2 Manual
+
+
+
+## Overview
+
+While scheduled workflows run automatically at predetermined times, many automation tasks require **human judgment** about when to execute. GitHub Actions provides the `workflow_dispatch` event to enable on-demand, manual execution of workflows. This trigger is essential for operational tasks, testing, debugging, and any process that shouldn't run on a fixed schedule.
+
+---
+
+## 1. What Is `workflow_dispatch`?
+
+The `workflow_dispatch` event enables **manual, on-demand execution** of a workflow rather than waiting for automatic triggers like pushes, pull requests, or schedules . It is designed for tasks that need human judgment about timing or require custom parameters at runtime.
+
+**Key characteristics:**
+
+- The workflow must exist on the **default branch** to appear in the Actions UI, though you can run it against any branch afterward .
+- Users need **write access** or higher to trigger workflows manually .
+- It provides an inherent security advantage: unlike issue or PR triggers, `workflow_dispatch` **cannot be triggered from forks**, protecting against fork-based attacks .
+
+**Common use cases:**
+
+| Use Case | Description |
+|----------|-------------|
+| **Operational commands** | Cache clearing, service restarts, one-click rollbacks  |
+| **Testing workflows** | Verify workflow logic without waiting for scheduled intervals  |
+| **Debugging** | Run workflows with specific inputs to reproduce issues |
+| **Report generation** | On-demand reports with parameters like date ranges |
+| **Manual approvals** | Combined with environment protection rules for deployment gates |
+
+---
+
+## 2. Basic Syntax
+
+To enable manual triggering, add `workflow_dispatch:` to the `on:` section of your workflow:
+
+```yaml
+name: Manual Workflow
+
+on:
+  workflow_dispatch:
+
+jobs:
+  manual-task:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run task
+        run: echo "Manually triggered workflow executed at $(date -u)"
+```
+
+Once pushed to the default branch, this workflow will display a **"Run workflow"** button in the GitHub Actions tab .
+
+---
+
+## 3. Defining Input Parameters
+
+One of the most powerful features of `workflow_dispatch` is the ability to define **custom inputs** that users provide when triggering the workflow. These inputs appear as form fields in the GitHub UI .
+
+### 3.1 Supported Input Types
+
+GitHub Actions supports four input types :
+
+| Type | UI Element | Description |
+|------|------------|-------------|
+| `string` | Text field | Free-form text input |
+| `boolean` | Checkbox | True/false value |
+| `choice` | Dropdown | Select one from predefined options |
+| `environment` | Dropdown | Select from repository environments |
+
+### 3.2 Syntax for Inputs
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      logLevel:
+        description: 'Log level'
+        required: true
+        default: 'warning'
+        type: choice
+        options:
+          - info
+          - warning
+          - debug
+      tags:
+        description: 'Test scenario tags'
+        required: false
+        type: boolean
+      environment:
+        description: 'Environment to run tests against'
+        type: environment
+        required: true
+```
+
+### 3.3 Input Constraints
+
+- Maximum of **10 top-level input properties** for `workflow_dispatch` .
+- Maximum payload size for inputs is **65,535 characters** .
+- The `inputs` context preserves Boolean values as Booleans, while `github.event.inputs` converts them to strings .
+
+---
+
+## 4. Accessing Input Values
+
+Input values are accessible in your workflow through two contexts:
+
+- **`inputs` context** — Preserves data types (Boolean stays Boolean) 
+- **`github.event.inputs` context** — All values converted to strings
+
+### Example: Using Inputs in Steps
+
+```yaml
+jobs:
+  log-the-inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Display inputs
+        run: |
+          echo "Log level: ${{ inputs.logLevel }}"
+          echo "Tags: ${{ inputs.tags }}"
+          echo "Environment: ${{ inputs.environment }}"
+        env:
+          LEVEL: ${{ inputs.logLevel }}
+          TAGS: ${{ inputs.tags }}
+          ENVIRONMENT: ${{ inputs.environment }}
+```
+
+> 💡 **Best practice:** Use the `inputs` context for type safety (especially for Booleans) rather than `github.event.inputs` .
+
+---
+
+## 5. Triggering Manual Workflows
+
+### 5.1 Via GitHub UI
+
+1. Navigate to the **Actions** tab in your repository.
+2. Select the workflow from the left sidebar.
+3. Click **Run workflow** (only visible for workflows with `workflow_dispatch`).
+4. Select the **branch** to run on.
+5. Fill in any required input fields.
+6. Click **Run workflow** to execute .
+
+### 5.2 Via GitHub CLI
+
+The `gh workflow run` command provides a faster way to trigger workflows from the terminal :
+
+```bash
+# Basic usage — GitHub CLI prompts for inputs
+gh workflow run WORKFLOW
+
+# With inputs in key=value format
+gh workflow run greet.yml -f name=mona -f greeting=hello
+
+# Read input from a file
+gh workflow run greet.yml -F data=@myfile.txt
+
+# Pass inputs as JSON via stdin
+echo '{"name":"mona", "greeting":"hello"}' | gh workflow run greet.yml --json
+
+# Run on a non-default branch
+gh workflow run WORKFLOW --ref BRANCH
+
+# Monitor the run
+gh run watch
+```
+
+### 5.3 Via REST API
+
+Use the GitHub REST API endpoint `POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches` with a JSON body containing `ref` and `inputs` :
+
+```json
+{
+  "ref": "main",
+  "inputs": {
+    "logLevel": "debug",
+    "tags": "true",
+    "environment": "staging"
+  }
+}
+```
+
+If inputs are omitted, the default values defined in the workflow file are used .
+
+---
+
+## 6. Combining with Other Triggers
+
+A workflow can support both manual and automatic triggers simultaneously. This is a common pattern that allows you to test scheduled workflows without waiting :
+
+```yaml
+on:
+  schedule:
+    - cron: '0 3 * * *'   # Automatic: 3 AM UTC daily
+  workflow_dispatch:       # Manual: on-demand
+
+jobs:
+  nightly-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm test
+```
+
+This pattern is especially useful during development—you can manually trigger the workflow to verify it works, then let the schedule handle production runs.
+
+---
+
+## 7. Security Model
+
+### 7.1 Permission Requirements
+
+Manual workflow execution respects the same security model as other triggers:
+
+- **Repository permissions** — Users must have **write access** or higher to trigger workflows .
+- **Role-based access** — Use the `roles:` field to restrict who can run workflows:
+
+```yaml
+on:
+  workflow_dispatch:
+    roles: [admin, maintainer]
+```
+
+- **Bot authorization** — Use the `bots:` field to allow specific bot accounts .
+
+### 7.2 Fork Protection
+
+Unlike issue or PR triggers, `workflow_dispatch` **only executes in the repository where it's defined**. Forks cannot trigger workflows in the parent repository, providing inherent protection against fork-based attacks .
+
+### 7.3 Environment Approval Gates
+
+For sensitive operations, combine `workflow_dispatch` with **GitHub environment protection rules**. Configure required reviewers and wait timers in repository Settings → Environments. This creates a manual approval step before deployment proceeds .
+
+---
+
+## 8. Real-World Examples
+
+### 8.1 One-Click Rollback
+
+```yaml
+name: Rollback Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to rollback to (e.g., v1.2.3)'
+        required: true
+        type: string
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy previous version
+        run: |
+          echo "Rolling back ${{ inputs.environment }} to ${{ inputs.version }}"
+```
+
+### 8.2 Cache Clearing
+
+```yaml
+name: Clear CDN Cache
+
+on:
+  workflow_dispatch:
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Purge cache
+        run: curl -X POST "https://api.cdn.example.com/purge" \
+          -H "Authorization: Bearer ${{ secrets.CDN_TOKEN }}"
+```
+
+### 8.3 Report Generation
+
+```yaml
+name: Generate Usage Report
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: 'Start date (YYYY-MM-DD)'
+        required: true
+      end_date:
+        description: 'End date (YYYY-MM-DD)'
+        required: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate report
+        run: |
+          echo "Generating report from ${{ inputs.start_date }} to ${{ inputs.end_date }}"
+```
+
+---
+
+## 9. Hands-On Exercise
+
+**Task:** Create a workflow named `Deploy Application` that:
+
+1. Can be triggered manually via `workflow_dispatch`.
+2. Accepts two inputs:
+   - `environment` (choice: staging, production) — required
+   - `version` (string) — optional, defaults to "latest"
+3. Prints the target environment and version.
+4. Can also be triggered by a schedule at midnight UTC (to demonstrate combining triggers).
+
+<details>
+<summary>Solution</summary>
+
+```yaml
+name: Deploy Application
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      version:
+        description: 'Version to deploy'
+        required: false
+        default: 'latest'
+        type: string
+  schedule:
+    - cron: '0 0 * * *'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Display deployment info
+        run: |
+          echo "Deploying version ${{ inputs.version }} to ${{ inputs.environment }}"
+          echo "Triggered by: ${{ github.event_name }}"
+```
+</details>
+
+---
+
+
 ### 1.1.3 Webhook
 ### 1.1.4 Repository events
 

@@ -626,6 +626,334 @@ jobs:
 
 
 ### 1.1.3 Webhook
+
+# Lesson 1.1.3: Configuring Workflows to Run on Webhook Events
+
+## Overview
+
+While scheduled and manual triggers cover many automation scenarios, true CI/CD integration often requires workflows to respond to **external systems and events**. GitHub Actions provides the `repository_dispatch` trigger—a custom webhook event that allows you to trigger workflows via HTTP POST requests from anywhere outside GitHub. This is the bridge between your GitHub workflows and the rest of your infrastructure.
+
+---
+
+## 1. What Is `repository_dispatch`?
+
+The `repository_dispatch` event is a **custom webhook event** that allows activity happening **outside of GitHub** to trigger a GitHub Actions workflow. It is essentially an HTTP request sent to your repository asking GitHub to run a workflow.
+
+**Key characteristics:**
+
+- Triggered via **HTTP POST** to the GitHub API endpoint `/repos/{owner}/{repo}/dispatches`.
+- The workflow file must exist on the **default branch** to be triggered.
+- Unlike `workflow_dispatch` (manual UI trigger), `repository_dispatch` is designed for **programmatic, external triggers**.
+- Supports **multiple workflows** matching the same `event_type`—all will run.
+
+**Common use cases:**
+
+| Use Case | Description |
+|----------|-------------|
+| **External CI/CD integration** | Trigger GitHub workflows from Jenkins, CircleCI, or other CI tools |
+| **Cross-repository orchestration** | Repository A completes build → triggers Repository B deployment |
+| **External event automation** | Webhook from monitoring alerts, external CRON jobs, or custom systems |
+| **ChatOps integration** | Slack/Teams commands that trigger deployments or operations |
+| **Data pipeline triggers** | External data source updates trigger processing workflows |
+
+---
+
+## 2. `repository_dispatch` vs. `workflow_dispatch`
+
+Understanding the distinction is critical for the certification exam:
+
+| Aspect | `workflow_dispatch` | `repository_dispatch` |
+|--------|---------------------|----------------------|
+| **Trigger source** | Manual (UI, CLI, API) | External systems via HTTP POST |
+| **Input definition** | Predefined in YAML with types | Arbitrary JSON payload (`client_payload`) |
+| **Target branch** | Can specify any branch/tag via `ref` | Always uses **default branch** |
+| **Number of workflows** | One workflow per trigger | **All workflows** matching `event_type` |
+| **Use case** | Manual operations, testing | External integration, automation |
+
+---
+
+## 3. Basic Syntax
+
+To listen for `repository_dispatch` events, add the trigger to your workflow:
+
+```yaml
+name: External Trigger Handler
+
+on:
+  repository_dispatch:
+    types: [system_result]
+
+jobs:
+  handle-event:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Display payload
+        run: echo "Payload: ${{ github.event.client_payload.message }}"
+```
+
+**Key elements:**
+
+- **`types`**: Optional filter. Only workflows with a matching `event_type` in their `types` list will run. If omitted, **all** `repository_dispatch` events trigger the workflow.
+- **`github.event.client_payload`**: Accesses the custom JSON data sent with the dispatch event.
+- **`github.event.action`**: The `event_type` name that was sent.
+
+---
+
+## 4. Triggering via the REST API
+
+### 4.1 API Endpoint
+
+```
+POST https://api.github.com/repos/{owner}/{repo}/dispatches
+```
+
+### 4.2 Request Body Structure
+
+```json
+{
+  "event_type": "system_result",
+  "client_payload": {
+    "message": "Error: API Timeout",
+    "severity": "high",
+    "environment": "production"
+  }
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `event_type` | **Yes** | Custom event name (max 100 characters). Maps to the `types` value in your workflow. |
+| `client_payload` | No | Arbitrary JSON object containing data for the workflow. Max **10 top-level properties** and **65,535 characters**. |
+
+### 4.3 Authentication
+
+The API requires **write access** to the repository:
+
+- **Personal Access Token (PAT)** with `repo` scope (classic) or `Contents: Read and write` (fine-grained).
+- **GitHub App** with `metadata:read` and `contents:read&write` permissions.
+
+### 4.4 Example: Trigger via cURL
+
+```bash
+curl -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: Bearer $GITHUB_TOKEN" \
+  https://api.github.com/repos/<owner>/<repo>/dispatches \
+  -d '{
+    "event_type": "system_result",
+    "client_payload": {
+      "message": "Error: API Timeout",
+      "severity": "high"
+    }
+  }'
+```
+
+> ⚠️ **Note:** A `204 No Content` response indicates success—the workflow has been queued.
+
+---
+
+## 5. Accessing Payload Data in Workflows
+
+The `client_payload` data is available through the `github.event.client_payload` context:
+
+```yaml
+jobs:
+  run_if_failure:
+    if: ${{ !github.event.client_payload.passed }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Handle failure
+        run: |
+          echo "Event type: ${{ github.event.action }}"
+          echo "Message: ${{ github.event.client_payload.message }}"
+          echo "Severity: ${{ github.event.client_payload.severity }}"
+```
+
+### Example: Conditional Logic Based on Payload
+
+```yaml
+jobs:
+  process-result:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check if tests passed
+        if: ${{ github.event.client_payload.passed == true }}
+        run: echo "Tests passed! Proceeding to deploy..."
+
+      - name: Handle test failure
+        if: ${{ github.event.client_payload.passed == false }}
+        run: echo "Tests failed. Alerting team..."
+```
+
+---
+
+## 6. Real-World Examples
+
+### 6.1 External CI/CD Integration
+
+```yaml
+name: External Build Complete
+
+on:
+  repository_dispatch:
+    types: [build_completed]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy artifact
+        run: |
+          echo "Deploying build: ${{ github.event.client_payload.build_id }}"
+          echo "Version: ${{ github.event.client_payload.version }}"
+```
+
+**Trigger from external CI:**
+
+```bash
+curl -X POST \
+  -H "Authorization: token $GITHUB_TOKEN" \
+  https://api.github.com/repos/myorg/myrepo/dispatches \
+  -d '{
+    "event_type": "build_completed",
+    "client_payload": {
+      "build_id": "12345",
+      "version": "1.2.3",
+      "status": "success"
+    }
+  }'
+```
+
+### 6.2 Cross-Repository Orchestration
+
+Repository A (backend) completes build → triggers Repository B (frontend) integration tests:
+
+```yaml
+# In Repository B: .github/workflows/integration.yml
+on:
+  repository_dispatch:
+    types: [backend_deployed]
+
+jobs:
+  integration-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run integration tests against new backend
+        run: |
+          echo "Testing against backend: ${{ github.event.client_payload.backend_url }}"
+```
+
+### 6.3 Monitoring Alert Handler
+
+```yaml
+name: Alert Response
+
+on:
+  repository_dispatch:
+    types: [alert_fired]
+
+jobs:
+  respond-to-alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log alert
+        run: |
+          echo "Alert: ${{ github.event.client_payload.alert_name }}"
+          echo "Severity: ${{ github.event.client_payload.severity }}"
+          echo "Timestamp: ${{ github.event.client_payload.timestamp }}"
+```
+
+---
+
+## 7. Security Considerations
+
+### 7.1 Workflow File Location
+
+The workflow file **must exist on the default branch** for `repository_dispatch` to trigger it. Changes to the trigger on other branches won't take effect until merged.
+
+### 7.2 Token Security
+
+- Store PATs as **secrets**—never hardcode tokens.
+- Use **fine-grained PATs** with minimal scope (`Contents: Read and write`).
+- Rotate tokens regularly.
+
+### 7.3 Payload Validation
+
+Since `client_payload` accepts arbitrary JSON, **validate input in your workflow**:
+
+```yaml
+- name: Validate payload
+  run: |
+    if [ -z "${{ github.event.client_payload.environment }}" ]; then
+      echo "Error: environment is required"
+      exit 1
+    fi
+```
+
+### 7.4 Rate Limits
+
+The GitHub API has rate limits. The dispatch endpoint may return `422 Unprocessable Entity` if the endpoint is "spammed". Implement backoff logic in external systems.
+
+---
+
+## 8. Hands-On Exercise
+
+**Task:** Create a workflow named `External Sync Handler` that:
+
+1. Listens for `repository_dispatch` events with type `sync_requested`.
+2. Accesses `client_payload.source` (string) and `client_payload.force` (boolean).
+3. Prints the source and whether force sync was requested.
+4. Includes a validation step that fails if `source` is empty.
+
+<details>
+<summary>Solution</summary>
+
+```yaml
+name: External Sync Handler
+
+on:
+  repository_dispatch:
+    types: [sync_requested]
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate source
+        run: |
+          if [ -z "${{ github.event.client_payload.source }}" ]; then
+            echo "Error: source is required"
+            exit 1
+          fi
+
+      - name: Perform sync
+        run: |
+          echo "Syncing from: ${{ github.event.client_payload.source }}"
+          echo "Force mode: ${{ github.event.client_payload.force }}"
+```
+
+**Trigger via curl:**
+
+```bash
+curl -X POST \
+  -H "Authorization: token $GITHUB_TOKEN" \
+  https://api.github.com/repos/myorg/myrepo/dispatches \
+  -d '{
+    "event_type": "sync_requested",
+    "client_payload": {
+      "source": "external-data-source",
+      "force": true
+    }
+  }'
+```
+</details>
+
+---
+
 ### 1.1.4 Repository events
 
 ## 1.2 Choose the appropriate scope, permissions, and events for workflow automation.

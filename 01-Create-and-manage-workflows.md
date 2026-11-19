@@ -16,7 +16,7 @@
 
 ## 1.1 Configure workflows
 
-#### Anatomy of the trigger on
+### Anatomy of the trigger on
 
 The `on` block defines when the workflow runs. It accepts three forms:
 

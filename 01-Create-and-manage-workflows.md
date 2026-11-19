@@ -35,6 +35,8 @@ on:
     types: [opened, synchronize]
 ```
 
+>Point of proof: when there is more than one event, the workflow runs if any of them occur (OR logic). Filters within the same event are combined using AND logic.
+
 
 
 

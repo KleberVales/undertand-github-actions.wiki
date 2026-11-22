@@ -171,3 +171,162 @@ Read the data in the workflow:
 
 ---
 
+## 1.2 Scope, permissions, and events for workflow automation
+
+Choose the Appropriate Scope, Permissions, and Events for Workflow Automation
+
+This topic is about the **principle of least privilege**: give each workflow only the events, access level, and reach it actually needs.
+
+---
+
+### A. Scope
+
+"Scope" covers **where** a workflow runs and **what** it can reach.
+
+**Where workflows live and apply:**
+- **Repository level:** `.github/workflows/*.yml`. This is the default and most common.
+- **Organization level:** *Required workflows* / *repository rulesets* can enforce workflows across many repositories. Starter workflows can be shared from the org's `.github` repository.
+- **Reusable workflows:** a workflow with `on: workflow_call` can be called from other repositories (if the repo's Actions access settings allow it).
+
+**Scope of secrets and variables:** choose the narrowest level that works.
+
+| Level | Available to |
+|---|---|
+| Organization | Selected or all repositories |
+| Repository | All workflows in that repo |
+| Environment | Only jobs that reference that environment (and can require approvals) |
+
+**Scope of what a workflow can access:**
+- `GITHUB_TOKEN` is limited to **the repository where the workflow runs**. It cannot access other repositories.
+- To reach other repos, use a **fine-grained PAT** or a **GitHub App installation token**, scoped only to the repos needed.
+
+---
+
+### B. Permissions (`GITHUB_TOKEN`)
+
+Every run gets an automatic `GITHUB_TOKEN`. You control what it can do with the `permissions:` key.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+```
+
+**Available permission scopes include:** `actions`, `attestations`, `checks`, `contents`, `deployments`, `id-token`, `issues`, `discussions`, `packages`, `pages`, `pull-requests`, `repository-projects`, `security-events`, `statuses`.
+
+**Access levels:** `read`, `write`, or `none`.
+
+**Key rules:**
+- When you specify **any** permission, all the ones you **don't list are set to `none`**.
+- Shortcuts: `permissions: read-all`, `permissions: write-all`, or `permissions: {}` (disables all).
+- You can set permissions at **workflow level** (applies to all jobs) or **job level** (overrides the workflow level for that job). Prefer job level for fine control.
+
+```yaml
+permissions: {}            # nothing by default
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read       # only what this job needs
+    steps:
+      - uses: actions/checkout@v4
+
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create release
+      id-token: write      # OIDC auth to cloud
+    steps:
+      - run: echo "release"
+```
+
+**Default permissions:**
+- Set in **Settings → Actions → General → Workflow permissions**. Options are *read repository contents and packages* (restricted, recommended) or *read and write*.
+- New repositories and organizations default to the **restricted (read-only)** setting.
+- Always declare `permissions:` explicitly instead of relying on defaults.
+
+**Special cases:**
+- **Forked pull requests:** with `pull_request`, the token is **read-only** and secrets are **not** available.
+- **Dependabot-triggered runs:** treated like forks (read-only token, only Dependabot secrets).
+- **`id-token: write`** is needed for **OIDC**, which lets the workflow get short-lived cloud credentials without storing long-lived secrets.
+
+---
+
+### C. Choosing events
+
+Pick the event that matches the automation goal, and **narrow it** with filters.
+
+| Goal | Suitable event |
+|---|---|
+| Run CI on code changes | `push`, `pull_request` |
+| Label or triage issues | `issues`, `issue_comment`, `pull_request_target` |
+| Publish a release or package | `release` (`types: [published]`), `push` with `tags` |
+| Nightly or periodic jobs | `schedule` |
+| Manual deploy with parameters | `workflow_dispatch` |
+| Called by another workflow | `workflow_call` |
+| React to another workflow finishing | `workflow_run` |
+| Triggered by an external system | `repository_dispatch` |
+
+**Narrow the trigger to save cost and reduce risk:**
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [main]
+    paths: ['src/**']
+```
+
+**Security-driven event choices:**
+- `pull_request` is the **safe default** for untrusted contributions.
+- `pull_request_target` has secrets and a write token, so **never check out and execute PR head code** with it.
+- `workflow_run` also runs with privileges from the default branch. Treat artifacts from the triggering run as **untrusted**.
+- Avoid injecting untrusted values (like `github.event.pull_request.title`) directly into `run:` scripts. Pass them through `env:` instead.
+
+---
+
+### Putting it together
+
+A secure, least-privilege example:
+
+```yaml
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['src/**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm test
+
+  comment:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write    # only this job can comment
+    steps:
+      - run: gh pr comment ${{ github.event.number }} --body "Tests passed"
+        env:
+          GH_TOKEN: ${{ github.token }}
+```
+
+---
+
+## Exam tips
+
+- Specifying one permission **resets all unlisted permissions to `none`**.
+- Job-level `permissions` **override** workflow-level ones.
+- `GITHUB_TOKEN` is **repository-scoped** and expires when the job ends. Use a GitHub App or fine-grained PAT for cross-repo access.
+- Use **`environment`** secrets plus protection rules to limit who or what can access production credentials.
+- Use **OIDC (`id-token: write`)** instead of long-lived cloud secrets.
+- `pull_request` from forks: read-only token and no secrets. `pull_request_target`: secrets available, so the risk is higher.
+- Combine **event filters** (`branches`, `paths`, `types`) with **least-privilege permissions** to follow best practice.
+

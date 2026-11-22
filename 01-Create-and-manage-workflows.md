@@ -1,6 +1,6 @@
 # 1. Configure Workflow Triggers and Events
 
-## 1.1 Configure workflows
+## 1.1 Configure Workflows to Run on Scheduled, Manual, Webhook, and Repository Events
 ## 1.2 Scope, permissions, and events for workflow automation
 ## 1.3 Define and validate `workflow_dispatch` inputs (types, required status, defaults) and pass that data to reusable workflows through `workflow_call` with input and secret mapping
 

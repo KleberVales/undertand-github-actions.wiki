@@ -4,10 +4,10 @@
 ## 1.2 Choose the appropriate scope, permissions, and events for workflow automation
 ## 1.3 Define and validate `workflow_dispatch` inputs (types, required status, defaults) and pass that data to reusable workflows through `workflow_call` with input and secret mapping
 
-## Design and Implement Workflow Structure
+# 2. Design and Implement Workflow Structure
 
-* Use jobs, steps, and conditional logic
-* Implement dependencies between jobs
+## 2.1 Use jobs, steps, and conditional logic
+## 2.2 Implement dependencies between jobs
 * Use workflow commands and environment variables
 * Use service containers (`services:`) for dependent services (databases, queues); configure ports, health checks, and container options
 * Use `strategy` and `matrix` to generate job variations (operating system, language/runtime versions); apply `include`/`exclude`; control `fail-fast` and `max-parallel`; optimize matrix size for cost and performance; consider runner image changes (Ubuntu 20.04 deprecation, migration of `windows-latest` to Windows Server 2025)

@@ -320,13 +320,346 @@ jobs:
 
 ---
 
-## Exam tips
+## 1.3 Define and validate `workflow_dispatch` inputs (types, required status, defaults) and pass that data to reusable workflows through `workflow_call` with input and secret mapping
 
-- Specifying one permission **resets all unlisted permissions to `none`**.
-- Job-level `permissions` **override** workflow-level ones.
-- `GITHUB_TOKEN` is **repository-scoped** and expires when the job ends. Use a GitHub App or fine-grained PAT for cross-repo access.
-- Use **`environment`** secrets plus protection rules to limit who or what can access production credentials.
-- Use **OIDC (`id-token: write`)** instead of long-lived cloud secrets.
-- `pull_request` from forks: read-only token and no secrets. `pull_request_target`: secrets available, so the risk is higher.
-- Combine **event filters** (`branches`, `paths`, `types`) with **least-privilege permissions** to follow best practice.
+This topic is about **creating workflows that accept parameters when manually executed and passing those parameters to another reusable workflow.**
+
+It involves two important GitHub Actions concepts:
+
+- `workflow_dispatch`: allows you to manually execute a workflow with inputs.
+- `workflow_call`: allows one workflow to be called by another workflow, receiving inputs and secrets.
+
+Let's understand each one.
+
+### **1.&#x20;**`workflow_dispatch`**: Manual execution with inputs**
+
+The `workflow_dispatch` event allows you to run a workflow manually from GitHub Actions.
+
+You can define inputs that the user must provide when starting the workflow.
+
+Example:
+
+```
+name: Deploy Application
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Deployment environment"
+        type: choice
+        required: true
+        options:
+          - development
+          - staging
+          - production
+
+      version:
+        description: "Application version"
+        type: string
+        required: true
+        default: "1.0.0"
+
+      run_tests:
+        description: "Run tests before deployment"
+        type: boolean
+        required: false
+        default: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show inputs
+        run: |
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Version: ${{ inputs.version }}"
+          echo "Run tests: ${{ inputs.run_tests }}"
+```
+
+#### **Understanding the input properties**
+
+| Property      | Purpose                                       |
+| ------------- | --------------------------------------------- |
+| `description` | Explains what the input is for                |
+| `type`        | Defines the input data type                   |
+| `required`    | Determines whether the input must be supplied |
+| `default`     | Defines the default value                     |
+| `options`     | Defines allowed choices for `choice` inputs   |
+
+#### **Supported input types**
+
+GitHub Actions supports five input types for `workflow_dispatch`:
+
+| Type          | Description                       | Example      |
+| ------------- | --------------------------------- | ------------ |
+| `string`      | Text                              | `"1.0.0"`    |
+| `boolean`     | True or false                     | `true`       |
+| `choice`      | Selection from predefined options | `production` |
+| `number`      | Numeric value                     | `3`          |
+| `environment` | GitHub deployment environment     | `production` |
+
+**Important:** `options` is used with `choice`, not with `string` or `number`.
+
+#### **Accessing input values**
+
+There are two ways to access the values:
+
+```
+${{ inputs.environment }}
+```
+
+Or:
+
+```
+${{ github.event.inputs.environment }}
+```
+
+Prefer `inputs` because it preserves the Boolean type.
+
+For example:
+
+```
+if: ${{ inputs.run_tests }}
+```
+
+This evaluates the Boolean value directly.
+
+**Exam tip:** `github.event.inputs` converts Boolean values to strings, whereas the `inputs` context preserves them as Booleans.
+
+### **2. How are inputs validated?**
+
+GitHub Actions provides some automatic validation:
+
+- `required: true`: requires the user to supply a value.
+- `type: boolean`: accepts Boolean values.
+- `type: number`: accepts numeric values.
+- `type: choice`: restricts selection to the listed options.
+- `default`: supplies a value when no value is provided.
+
+However, GitHub does not automatically validate arbitrary business rules.
+
+For example, if the version must follow a specific format, you need additional validation:
+
+```
+- name: Validate version
+  run: |
+    if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      echo "Invalid version"
+      exit 1
+    fi
+  env:
+    VERSION: ${{ inputs.version }}
+```
+
+This validates that the version follows the `MAJOR.MINOR.PATCH` format.
+
+### **3.&#x20;**`workflow_call`**: Reusable workflows**
+
+Now imagine you have three applications:
+
+- User Service
+- Product Service
+- Customer Service
+
+All three need the same deployment process.
+
+Instead of duplicating deployment steps in three workflow files, you can create one reusable workflow.
+
+This is where `workflow_call` comes in.
+
+It allows one workflow to be called by another workflow.
+
+**Caller Workflow**
+
+deploy-user.yml
+
+Passes inputs and secrets
+
+**Reusable Workflow**
+
+reusable-deploy.yml
+
+**Deployment**
+
+Executes the shared deployment logic
+
+#### **3.1 Define the reusable workflow**
+
+Create `.github/workflows/reusable-deploy.yml`:
+
+```
+name: Reusable Deployment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Deployment environment"
+        type: string
+        required: true
+
+      version:
+        description: "Application version"
+        type: string
+        required: true
+        default: "1.0.0"
+
+      run_tests:
+        description: "Run tests"
+        type: boolean
+        required: false
+        default: true
+
+    secrets:
+      DEPLOY_TOKEN:
+        description: "Deployment authentication token"
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Show configuration
+        run: |
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Version: ${{ inputs.version }}"
+          echo "Tests: ${{ inputs.run_tests }}"
+
+      - name: Deploy
+        run: echo "Deploying application..."
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+```
+
+Notice that `workflow_call` also defines inputs, but its supported types are only:
+
+- `string`
+- `number`
+- `boolean`
+
+Unlike `workflow_dispatch`, it does not support `choice` or `environment` as input types.
+
+The reusable workflow also declares its expected secrets.
+
+#### **3.2 Call the reusable workflow**
+
+Now create `.github/workflows/deploy-user.yml`:
+
+```
+name: Deploy User Service
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Deployment environment"
+        type: choice
+        required: true
+        options:
+          - development
+          - staging
+          - production
+
+      version:
+        description: "Application version"
+        type: string
+        required: true
+        default: "1.0.0"
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/reusable-deploy.yml
+
+    with:
+      environment: ${{ inputs.environment }}
+      version: ${{ inputs.version }}
+      run_tests: true
+
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+```
+
+Here is what happens:
+
+1. A developer manually starts `deploy-user.yml`.
+2. GitHub asks for the environment and version.
+3. The caller workflow receives the inputs.
+4. The `uses` instruction calls `reusable-deploy.yml`.
+5. The `with` section passes regular inputs.
+6. The `secrets` section passes sensitive information.
+7. The reusable workflow executes the deployment.
+
+### **4. Input mapping vs. secret mapping**
+
+This distinction is particularly important for the certification exam.
+
+| Feature                     | `with`                              | `secrets`                  |
+| --------------------------- | ----------------------------------- | -------------------------- |
+| Purpose                     | Pass regular input values           | Pass sensitive values      |
+| Examples                    | Version, environment, configuration | API tokens, passwords      |
+| Access in reusable workflow | `inputs.variable`                   | `secrets.VARIABLE`         |
+| Declaration                 | `on.workflow_call.inputs`           | `on.workflow_call.secrets` |
+
+**Example:**
+
+```
+jobs:
+  deploy:
+    uses: ./.github/workflows/reusable-deploy.yml
+
+    with:
+      version: "2.0.0"
+
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+```
+
+Do not pass secrets through `with`. Use the `secrets` mapping.
+
+#### **4.1 Passing all secrets with&#x20;**`secrets: inherit`
+
+There is also another option:
+
+```
+jobs:
+  deploy:
+    uses: ./.github/workflows/reusable-deploy.yml
+    with:
+      version: "2.0.0"
+    secrets: inherit
+```
+
+`inherit` passes the caller's available secrets to the called workflow, subject to the applicable repository, organization, and enterprise access boundaries.
+
+This is useful when several secrets need to be shared.
+
+However, explicit secret mapping is preferable when you want to control exactly which secrets are passed.
+
+### **5. Important rules for the exam**
+
+Memorize these distinctions:
+
+| Question                                         | Correct answer      |
+| ------------------------------------------------ | ------------------- |
+| Which event starts a manual workflow?            | `workflow_dispatch` |
+| Which event enables reusable workflows?          | `workflow_call`     |
+| Which keyword calls another workflow?            | `uses`              |
+| Which keyword passes regular inputs?             | `with`              |
+| Which keyword passes secrets?                    | `secrets`           |
+| Which context accesses reusable workflow inputs? | `inputs`            |
+| Which context accesses secrets?                  | `secrets`           |
+| Can `workflow_call` use `choice`?                | No                  |
+| Can `workflow_dispatch` use `boolean`?           | Yes                 |
+| Can secrets be passed through `with`?            | No                  |
+
+**Additional details:**
+
+- A reusable workflow must be called at the job level, using `jobs.<job_id>.uses`, not inside a step.
+- When using another repository, reference the workflow with `owner/repository/.github/workflows/file.yml@ref`.
+- If an optional `workflow_call` input has no default, its default value is `false`, `0`, or an empty string, depending on its type.
+- A reusable workflow can itself call another reusable workflow.
+
+
 

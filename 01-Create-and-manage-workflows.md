@@ -9,8 +9,8 @@
 ## 2.1 Use jobs, steps, and conditional logic
 ## 2.2 Implement dependencies between jobs
 ## 2.3 Use workflow commands and environment variables
-## 2.4 Use service containers (`services:`) for dependent services (databases, queues); configure ports, health checks, and container options
-## 2.5 Use `strategy` and `matrix` to generate job variations (operating system, language/runtime versions); apply `include`/`exclude`; control `fail-fast` and `max-parallel`; optimize matrix size for cost and performance; consider runner image changes (Ubuntu 20.04 deprecation, migration of `windows-latest` to Windows Server 2025)
+## 2.4 Use Service Containers (services:)
+## 2.5 Use strategy and matrix to Generate Job Variations
 ## 2.6 Implement YAML anchors and aliases (`&`, `*`, and merge `<<`) to reuse repeated mappings/steps within a single workflow file
 ## 2.7 Use predefined contexts (`github`, `runner`, `env`, `vars`, `secrets`, `inputs`, `matrix`, `needs`, `strategy`, `job`, `steps`, `github.event`, `github.ref`) to access workflow, repository, and runtime metadata; understand immutable action behavior and the requirements for version pinning
 ## 2.8 Evaluate expressions with `${{ }}` reference contexts; distinguish static workflow processing from runtime evaluation; prevent secrets from leaking into logs and expressions
@@ -1473,6 +1473,666 @@ jobs:
           echo "### Result" >> "$GITHUB_STEP_SUMMARY"
           echo "- Build \`$BUILD_ID\` on **$RUNNER_OS**" >> "$GITHUB_STEP_SUMMARY"
 ```
+
+## 2.4 Use Service Containers (services:)
+
+Use service containers (`services:`) for dependent services (databases, queues); configure ports, health checks, and container options
+
+### A. Overview
+
+A **service container** is a Docker container that runs alongside a job as a sidecar. It provides a dependent service (database, cache, message queue) that your tests or app need. GitHub creates the container before the job's steps start and destroys it when the job finishes.
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:                      # service ID (also the hostname in container jobs)
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - run: psql -h localhost -U postgres -c "select 1"
+        env:
+          PGPASSWORD: postgres
+```
+
+**Requirements and limits**
+
+- Service containers are supported **only on Linux runners** (GitHub-hosted `ubuntu-*` or self-hosted Linux with Docker). Windows and macOS runners don't support `services:` or `container:`.
+- Defined at **job level** (`jobs.<job_id>.services`), never at workflow or step level.
+- One service per key. Each service must specify `image`.
+- Each job gets its own fresh services. Jobs don't share them.
+- Services start **before** any step, including `actions/checkout`.
+
+### B. `services.<service_id>` keys
+
+| Key | Purpose |
+|---|---|
+| `image` | Docker image (required), such as `redis:7`, `postgres:16` |
+| `credentials` | `username` and `password` for a private registry |
+| `env` | Environment variables inside the service container |
+| `ports` | Ports to map to the host |
+| `volumes` | Volumes to mount (`name:/path`, `/host:/container`) |
+| `options` | Extra `docker create` flags (health checks, resources, etc.) |
+
+```yaml
+services:
+  private-db:
+    image: ghcr.io/my-org/custom-db:1.0
+    credentials:
+      username: ${{ github.actor }}
+      password: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### C. Networking: two scenarios
+
+How you reach the service depends on whether the **job itself** runs in a container.
+
+#### Job runs directly on the runner VM (no `container:`)
+
+- The service runs in a container; the job runs on the host.
+- You **must map ports** with `ports:`.
+- Connect through **`localhost`** (or `127.0.0.1`) on the **host port**.
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379          # host:container
+    steps:
+      - run: redis-cli -h localhost -p 6379 ping
+```
+
+#### Job runs in a container (`container:`)
+
+- The job and services share a user-defined Docker network.
+- Connect using the **service ID as the hostname** (for example `redis`, `postgres`).
+- **Port mapping isn't needed** to reach the service from the job. All container ports are accessible within the network.
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: node:20
+    services:
+      redis:
+        image: redis:7
+    steps:
+      - run: redis-cli -h redis -p 6379 ping    # hostname = service ID
+```
+
+| | Job on host | Job in `container:` |
+|---|---|---|
+| Hostname | `localhost` | Service ID (e.g. `redis`) |
+| `ports:` required | **Yes** | No |
+| Port used | The mapped host port | The container's own port |
+
+### D. Port mapping syntax
+
+| Syntax | Meaning |
+|---|---|
+| `8080:80` | Map host port 8080 to container port 80 |
+| `6379` | Map container port 6379 to a **random** free host port |
+| `127.0.0.1:5432:5432` | Bind only to the loopback interface |
+
+When you use a random host port, read it from the `job.services` context:
+
+```yaml
+services:
+  redis:
+    image: redis:7
+    ports:
+      - 6379/tcp          # random host port
+
+steps:
+  - run: redis-cli -h localhost -p ${{ job.services.redis.ports['6379'] }} ping
+```
+
+The `job.services.<service_id>` context exposes:
+
+| Property | Meaning |
+|---|---|
+| `id` | The container ID |
+| `network` | The container network ID |
+| `ports` | Map of container port to host port |
+
+### E. Health checks
+
+The job's first step might run before the service is actually ready to accept connections. Health checks tell the runner to **wait until the service is healthy**.
+
+Health checks are configured through `options:` using Docker flags:
+
+| Flag | Meaning |
+|---|---|
+| `--health-cmd` | Command to run inside the container |
+| `--health-interval` | Time between checks (e.g. `10s`) |
+| `--health-timeout` | Max time a single check may take |
+| `--health-retries` | Consecutive failures before "unhealthy" |
+| `--health-start-period` | Grace period before failures count |
+
+```yaml
+services:
+  postgres:
+    image: postgres:16
+    env:
+      POSTGRES_PASSWORD: postgres
+    options: >-
+      --health-cmd "pg_isready -U postgres"
+      --health-interval 10s
+      --health-timeout 5s
+      --health-retries 5
+
+  redis:
+    image: redis:7
+    options: >-
+      --health-cmd "redis-cli ping"
+      --health-interval 10s
+      --health-timeout 5s
+      --health-retries 5
+
+  mysql:
+    image: mysql:8
+    env:
+      MYSQL_ROOT_PASSWORD: root
+    options: >-
+      --health-cmd "mysqladmin ping -h 127.0.0.1"
+      --health-interval 10s
+      --health-timeout 5s
+      --health-retries 5
+```
+
+**Behavior:** the runner waits for the service to report healthy before starting the job's steps. If the service never becomes healthy, the job fails during setup.
+
+### F. Container options (`options`)
+
+`options` passes extra flags to `docker create`. Use it for health checks and resource or capability settings.
+
+```yaml
+services:
+  elasticsearch:
+    image: elasticsearch:8.13.0
+    env:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+    ports:
+      - 9200:9200
+    options: >-
+      --health-cmd "curl -fs http://localhost:9200/_cluster/health"
+      --health-interval 10s
+      --health-retries 10
+      --memory 2g
+      --cpus 1
+```
+
+**Not allowed in `options`:** flags that GitHub sets itself, namely `--network` and `--entrypoint` (the latter can't be overridden through `options`). Use `ports`, `volumes`, and `env` for those concerns where possible.
+
+Use YAML folded scalar `>-` to keep long options readable.
+
+### Overriding command or entrypoint
+
+Services don't have a `command:` key. To pass arguments to the image's entrypoint, use `options` (limited) or choose an image or tag that already has the behavior you need. To run a custom setup, use a step after the service is healthy (migrations, seed scripts).
+
+### Service containers vs. alternatives
+
+| Approach | When to use |
+|---|---|
+| `services:` | Databases, caches, queues needed during tests; lifecycle managed by Actions |
+| `docker run` or `docker compose` in a step | Windows/macOS runners, or full control over lifecycle and complex multi-container setups |
+| Action-based setup (e.g. `ankane/setup-postgres`) | Install a native service on the runner |
+
+### Complete example: Postgres and Redis with a container job
+
+```yaml
+name: Integration Tests
+
+on: [push, pull_request]
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    container: node:20            # job runs in a container
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: appdb
+        options: >-
+          --health-cmd "pg_isready -U app -d appdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgres://app:secret@postgres:5432/appdb   # hostname = service ID
+      REDIS_URL: redis://redis:6379
+
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm test
+```
+
+#### Same job directly on the runner (host)
+
+```yaml
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: appdb
+        ports:
+          - 5432:5432                 # required on host
+        options: >-
+          --health-cmd "pg_isready -U app -d appdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://app:secret@localhost:5432/appdb   # localhost
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm test
+```
+
+## 2.5 Use strategy and matrix to Generate Job Variations
+
+Use `strategy` and `matrix` to generate job variations (operating system, language/runtime versions); apply `include`/`exclude`; control `fail-fast` and `max-parallel`; optimize matrix size for cost and performance; consider runner image changes (Ubuntu 20.04 deprecation, migration of `windows-latest` to Windows Server 2025)
+
+
+### A. Overview
+
+`strategy.matrix` creates **multiple job runs from one job definition**. Each combination of matrix values becomes its own job on its own runner.
+
+```yaml
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [18, 20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci && npm test
+```
+
+This produces **2 × 3 = 6 jobs** (the Cartesian product of all variables).
+
+| Key | Purpose |
+|---|---|
+| `strategy.matrix` | Defines the variables and their values |
+| `strategy.matrix.include` | Adds extra combinations or extra keys |
+| `strategy.matrix.exclude` | Removes specific combinations |
+| `strategy.fail-fast` | Cancel the other matrix jobs when one fails (default `true`) |
+| `strategy.max-parallel` | Cap on concurrently running matrix jobs |
+
+**Limits**
+
+- A matrix can generate at most **256 jobs per workflow run**.
+- Matrix jobs are independent jobs and follow the same runner concurrency limits as any other job.
+- The `matrix` context is available in `runs-on`, `name`, `if`, `env`, `steps`, `container`, `services`, `timeout-minutes` and `continue-on-error`. It is not available in `strategy.matrix` itself.
+
+### B. The `matrix` and `strategy` contexts
+
+| Context | Property | Meaning |
+|---|---|---|
+| `matrix` | `matrix.<key>` | Value of that variable in the current job |
+| `strategy` | `strategy.fail-fast` | Whether fail-fast is on |
+| `strategy` | `strategy.job-index` | Zero-based index of this matrix job |
+| `strategy` | `strategy.job-total` | Total number of matrix jobs |
+| `strategy` | `strategy.max-parallel` | Configured parallel limit |
+
+Matrix jobs are named automatically as `jobname (value1, value2, ...)`, for example `test (ubuntu-latest, 20)`. Override with `name: Test on ${{ matrix.os }} / Node ${{ matrix.node }}`.
+
+### C. Variations: OS and language/runtime versions
+
+#### Operating system
+
+```yaml
+strategy:
+  matrix:
+    os: [ubuntu-latest, windows-latest, macos-latest]
+runs-on: ${{ matrix.os }}
+```
+
+#### Runtime versions
+
+```yaml
+strategy:
+  matrix:
+    python: ["3.10", "3.11", "3.12", "3.13"]
+steps:
+  - uses: actions/setup-python@v5
+    with:
+      python-version: ${{ matrix.python }}
+```
+
+**Quote versions that look like numbers.** In YAML, `3.10` is parsed as the float `3.1`, so write `"3.10"`.
+
+#### Non-scalar values (objects)
+
+```yaml
+strategy:
+  matrix:
+    target:
+      - {name: linux,   os: ubuntu-latest,  arch: x64}
+      - {name: windows, os: windows-latest, arch: x64}
+      - {name: mac,     os: macos-latest,   arch: arm64}
+runs-on: ${{ matrix.target.os }}
+```
+
+#### Dynamic matrix from JSON
+
+```yaml
+strategy:
+  matrix:
+    version: ${{ fromJSON(needs.discover.outputs.versions) }}
+```
+
+### D. `include`
+
+`include` has two uses.
+
+#### Add a new combination
+
+```yaml
+strategy:
+  matrix:
+    os: [ubuntu-latest]
+    node: [18, 20]
+    include:
+      - os: windows-latest      # new combo that doesn't exist in the product
+        node: 22
+```
+
+Result: 3 jobs (ubuntu/18, ubuntu/20, windows/22).
+
+#### Add extra keys to existing combinations
+
+```yaml
+strategy:
+  matrix:
+    os: [ubuntu-latest, windows-latest]
+    node: [18, 20]
+    include:
+      - os: ubuntu-latest
+        node: 20
+        experimental: true      # added to the matching combination
+      - os: windows-latest
+        npm_cmd: npm.cmd        # added to ALL windows combos
+```
+
+#### Rules for `include`
+
+| Rule | Detail |
+|---|---|
+| Processed **after** `exclude` | An include can re-add something that was excluded |
+| Matching | An include entry is merged into every original combination for which **all of its original-matrix keys match** |
+| No overwriting | An include **cannot overwrite** a value that came from the original matrix. If it would, it becomes a **new** combination instead |
+| New keys | Added keys may be overwritten by later includes |
+| No match | If nothing matches, a **new job** is created |
+
+```yaml
+matrix:
+  fruit: [apple, pear]
+  animal: [cat, dog]
+  include:
+    - color: green                       # no original keys: added to ALL 4 jobs
+    - color: pink
+      animal: cat                        # added to apple/cat and pear/cat
+    - fruit: apple
+      shape: circle                      # added to apple/cat and apple/dog
+    - fruit: banana                      # no match: NEW job (banana only)
+    - fruit: banana
+      animal: cat                        # no match: NEW job (banana/cat)
+```
+
+Note on the `color` entries: the second `color: pink` include overwrites the first `color: green` on the cat jobs, because `color` is an added key, not an original one.
+
+### E. `exclude`
+
+Removes combinations from the generated product. A partial entry excludes **every** combination that matches it.
+
+```yaml
+strategy:
+  matrix:
+    os: [ubuntu-latest, windows-latest, macos-latest]
+    node: [18, 20, 22]
+    exclude:
+      - os: macos-latest          # removes ALL macOS jobs with node 18
+        node: 18
+      - os: windows-latest
+        node: 22
+```
+
+Result: 9 − 2 = 7 jobs.
+
+**Rules for `exclude`**
+
+- Processed **before** `include`.
+- Can only match **original matrix values**, not keys added by `include`.
+- A partial match is enough. `exclude: [{os: macos-latest}]` removes every macOS job.
+- Excluding something that doesn't exist is **not** an error.
+
+### F. `fail-fast`
+
+```yaml
+strategy:
+  fail-fast: false
+  matrix:
+    os: [ubuntu-latest, windows-latest]
+    node: [18, 20]
+```
+
+| Value | Behavior |
+|---|---|
+| `true` (**default**) | The first failing matrix job **cancels** all in-progress and queued jobs of that matrix |
+| `false` | Every matrix job runs to completion regardless of others |
+
+Notes:
+
+- `fail-fast` applies to the **single matrix** of that job only.
+- It can be an expression: `fail-fast: ${{ github.event_name == 'pull_request' }}`.
+- Use `false` when you want the complete compatibility report across all combinations. Use `true` to save minutes when any failure blocks merging anyway.
+
+#### `continue-on-error` with an experimental leg
+
+```yaml
+strategy:
+  fail-fast: true
+  matrix:
+    node: [20, 22]
+    experimental: [false]
+    include:
+      - node: 24
+        experimental: true
+continue-on-error: ${{ matrix.experimental }}
+```
+
+A failing experimental job doesn't fail the workflow or trigger `fail-fast` cancellation of the others.
+
+### G. `max-parallel`
+
+```yaml
+strategy:
+  max-parallel: 2
+  matrix:
+    env: [dev, staging, prod]
+```
+
+- Limits how many matrix jobs run **at the same time**.
+- Default: as many as the runner pool and your plan's concurrency limits allow.
+- Useful to avoid overwhelming a shared resource (a test database, a rate-limited API, a deployment target) or to control cost spikes.
+- `max-parallel: 1` runs matrix jobs sequentially.
+
+### H. Optimizing matrix size for cost and performance
+
+#### Cost basics
+
+| Runner | Minute multiplier (private repos) |
+|---|---|
+| Linux (x64) | 1× |
+| Windows | 2× |
+| macOS | 10× |
+
+Standard GitHub-hosted runners are **free for public repositories**. Larger runners are billed separately per minute. Check current pricing before sizing a matrix.
+
+#### Strategies
+
+| Technique | How |
+|---|---|
+| **Test the full matrix only where it matters** | Run Linux across all versions. Run Windows and macOS on only the oldest and newest |
+| **Use `exclude`** | Drop low-value combinations |
+| **Use `include` instead of a full product** | List only the exact combos you need |
+| **Gate the expensive legs** | `if: github.event_name == 'push'` or on `main` only |
+| **Fail fast on PRs** | `fail-fast: true` stops wasted minutes |
+| **Cache dependencies** | `actions/setup-*` with `cache:`, or `actions/cache` |
+| **Set `timeout-minutes`** | Prevent hung matrix legs from burning 360 minutes |
+| **Use `concurrency` with `cancel-in-progress`** | Cancel stale runs for superseded commits |
+| **Use `paths` filters** | Skip the matrix when irrelevant files changed |
+| **Split smoke from full** | A fast single-config job first, then the wide matrix via `needs` |
+| **Limit `max-parallel`** | Control shared-resource contention |
+
+#### Lean example: wide on Linux, narrow elsewhere
+
+```yaml
+strategy:
+  fail-fast: true
+  matrix:
+    os: [ubuntu-latest]
+    node: [18, 20, 22]
+    include:
+      - os: windows-latest
+        node: 22               # one Windows leg
+      - os: macos-latest
+        node: 22               # one macOS leg
+```
+
+Total: 5 jobs, instead of 9 with a full product.
+
+#### Conditional step per leg
+
+```yaml
+- name: Run slow e2e only on one leg
+  if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+  run: npm run test:e2e
+```
+
+### Runner image changes to consider
+
+Runner labels such as `*-latest` **move over time**, and old images are **retired**, which can break matrices.
+
+| Change | What to know |
+|---|---|
+| **Ubuntu 20.04 (`ubuntu-20.04`) retired** | GitHub deprecated it and finished removal in **April 2025**, with scheduled brownouts first (jobs fail during those windows). Any matrix entry still using `ubuntu-20.04` **fails or never gets a runner**. Move to `ubuntu-22.04` or `ubuntu-24.04` |
+| **`ubuntu-latest`** | Now points to **Ubuntu 24.04** |
+| **`windows-latest` → Windows Server 2025** | Migrated from Windows Server 2022 starting **September 2025**. `windows-2019` was retired in mid-2025 |
+| **`macos-latest`** | Points to a recent Apple-silicon (arm64) image. Older Intel images such as `macos-13` have been retired. Use a specific label if you need a particular version or architecture |
+
+**Practical guidance**
+
+- **`*-latest` is convenient but unpinned.** The OS version, preinstalled tool versions, and default shells can change under you. For stable builds, pin explicitly, for example `ubuntu-24.04`, `windows-2025`, `macos-15`.
+- **Test both during migrations.** Add both the old and new image to the matrix while verifying:
+  ```yaml
+  matrix:
+    os: [windows-2022, windows-2025]
+  ```
+- **Preinstalled software changes.** Newer images update default toolchain versions (compilers, SDKs, Visual Studio, Python, Node). Pin toolchains with `actions/setup-*`.
+- **Architecture matters.** Use `ubuntu-24.04-arm` or `windows-11-arm` for Arm builds, and check that your dependencies support it.
+- **Check the source of truth.** The `actions/runner-images` repository publishes the image lists, announcements and deprecation notices. Verify the current labels there, since images are added and retired regularly.
+- **Audit workflows.** Search for hard-coded retired labels, and watch for deprecation warnings in the run annotations.
+
+### Complete example
+
+```yaml
+name: CI Matrix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: ${{ matrix.experimental }}
+
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        node: [18, 20, 22]
+        experimental: [false]
+        exclude:
+          - os: windows-2025
+            node: 18                  # skip old Node on Windows
+        include:
+          - os: ubuntu-24.04
+            node: 24
+            experimental: true        # new combo, allowed to fail
+          - os: macos-15
+            node: 22
+            experimental: false       # single macOS leg
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+
+      - name: E2E (one leg only)
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 22
+        run: npm run test:e2e
+```
+
+
+
+
+
 
 
 

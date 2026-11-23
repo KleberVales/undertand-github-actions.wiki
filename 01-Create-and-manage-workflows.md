@@ -661,5 +661,579 @@ Memorize these distinctions:
 - If an optional `workflow_call` input has no default, its default value is `false`, `0`, or an empty string, depending on its type.
 - A reusable workflow can itself call another reusable workflow.
 
+# 2. Design and Implement Workflow Structure
+
+## 2.1 Use jobs, steps, and conditional logic
+
+### A. Workflow hierarchy
+
+```
+Workflow (.github/workflows/*.yml)
+ └── Job(s)      → run on a runner; parallel by default
+      └── Step(s) → run sequentially inside one job, sharing the runner's filesystem
+```
+
+| Level | Runs on | Isolation | Default execution |
+|---|---|---|---|
+| Job | Its own fresh runner (VM or container) | Fully isolated from other jobs | Parallel |
+| Step | The job's runner | Shares filesystem and `$GITHUB_ENV` with other steps in the job | Sequential |
+
+Jobs don't share files or environment variables. To pass data between them, use job `outputs`, artifacts, or cache (covered in 2.2).
+
+### B. Jobs
+
+Each job is a key under `jobs:`. The key is the **job ID**, which may contain letters, digits, `-` and `_` and must start with a letter or `_`.
+
+```yaml
+jobs:
+  build:                         # job ID (used in `needs`)
+    name: Build and test         # optional display name
+    runs-on: ubuntu-latest       # required (unless using a reusable workflow)
+    timeout-minutes: 15          # default is 360
+    permissions:
+      contents: read
+    env:
+      NODE_ENV: test
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./app
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - ...
+```
+
+**Commonly tested job-level keys**
+
+| Key | Purpose |
+|---|---|
+| `runs-on` | Runner label(s): GitHub-hosted, self-hosted, or a runner group |
+| `name` | Display name in the UI |
+| `needs` | Dependencies (see 2.2) |
+| `if` | Conditionally run the whole job |
+| `timeout-minutes` | Cancel the job if it runs too long (default 360) |
+| `continue-on-error` | Job failure doesn't fail the workflow run |
+| `env` | Environment variables for all steps in the job |
+| `defaults.run` | Default `shell` and `working-directory` for `run` steps |
+| `outputs` | Values exposed to dependent jobs |
+| `permissions` | `GITHUB_TOKEN` scopes for this job |
+| `concurrency` | Serialize or cancel overlapping runs |
+| `container` / `services` | Run the job in a container, with sidecars (see 2.4) |
+| `strategy` | Matrix and fail-fast (see 2.5) |
+
+### C. Steps
+
+A step is either an **action** (`uses`) or a **shell command** (`run`). It can't be both.
+
+```yaml
+steps:
+  - name: Check out code
+    uses: actions/checkout@v4           # action step
+    with:
+      fetch-depth: 0                    # inputs to the action
+
+  - name: Install deps
+    id: install                         # needed to reference steps.install.*
+    run: npm ci                         # shell step
+    shell: bash
+    working-directory: ./app
+    env:
+      CI: true
+    timeout-minutes: 5
+    continue-on-error: false
+```
+
+**Step-level keys**
+
+| Key | Notes |
+|---|---|
+| `name` | Display name |
+| `id` | Required to reference `steps.<id>.outputs/outcome/conclusion` |
+| `uses` | `owner/repo@ref`, a local path (`./.github/actions/x`), or `docker://image` |
+| `with` | Input parameters for `uses` |
+| `run` | Command(s); use `\|` for multi-line scripts |
+| `shell` | `bash`, `pwsh`, `python`, `sh`, `cmd`, `powershell`, or a custom template |
+| `working-directory` | Directory the command runs in |
+| `env` | Step-scoped environment variables |
+| `if` | Conditional execution |
+| `continue-on-error` | Step failure doesn't fail the job |
+| `timeout-minutes` | Per-step timeout |
+
+**Shell defaults:** Linux and macOS use `bash -e {0}` if `bash` is available (otherwise `sh -e {0}`). With an explicit `shell: bash`, it becomes `bash --noprofile --norc -eo pipefail {0}`, which also fails on pipe errors. Windows defaults to `pwsh`.
+
+### D. Conditional logic with `if`
+
+`if` works at both **job** and **step** level.
+
+```yaml
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only on PRs
+        if: github.event_name == 'pull_request'
+        run: echo "PR build"
+```
+
+#### Rules and gotchas
+
+- **`${{ }}` is optional in `if`.** GitHub evaluates the value as an expression automatically.
+- **If the expression starts with `!`, you must wrap it**, because `!` is a YAML tag indicator:
+  ```yaml
+  if: ${{ !cancelled() }}      # correct
+  # if: !cancelled()           # YAML error
+  ```
+- **Implicit `success()`:** a step or job with no status function in its `if` behaves as if `success() &&` were prepended. If an earlier step failed, it is skipped.
+- A status function such as `always()`, `failure()` or `cancelled()` removes that implicit check.
+
+#### Status check functions
+
+| Function | True when |
+|---|---|
+| `success()` | All previous steps (or `needs` jobs) succeeded. This is the default. |
+| `failure()` | Any previous step (or `needs` job) failed |
+| `always()` | Always, even when cancelled. Prefer `!cancelled()` for most cleanup, because `always()` can keep running after a cancel. |
+| `cancelled()` | The workflow run was cancelled |
+
+```yaml
+- name: Upload logs on failure
+  if: failure()
+  uses: actions/upload-artifact@v4
+  with:
+    name: logs
+    path: logs/
+
+- name: Cleanup
+  if: ${{ always() }}
+  run: ./cleanup.sh
+```
+
+#### Useful operators and functions
+
+- **Operators:** `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, `( )`. String comparisons are **case-insensitive**.
+- **Functions:** `contains()`, `startsWith()`, `endsWith()`, `format()`, `join()`, `toJSON()`, `fromJSON()`, `hashFiles()`.
+
+```yaml
+if: contains(github.event.head_commit.message, '[skip ci]') == false
+if: startsWith(github.ref, 'refs/tags/v')
+if: contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)
+```
+
+#### Contexts available in `if`
+
+| Location | Available contexts (key ones) |
+|---|---|
+| `jobs.<job_id>.if` | `github`, `needs`, `vars`, `inputs` |
+| `jobs.<job_id>.steps[*].if` | `github`, `needs`, `strategy`, `matrix`, `job`, `runner`, `env`, `vars`, `steps`, `inputs` |
+
+- The `steps` context is **not** available at job-level `if`, because no steps have run yet.
+- The `secrets` context is **not** available in `if`. Map the secret to an env var first and test that:
+  ```yaml
+  env:
+    HAS_TOKEN: ${{ secrets.MY_TOKEN != '' }}
+  steps:
+    - if: env.HAS_TOKEN == 'true'
+      run: ./use-token.sh
+  ```
+
+#### `outcome` vs `conclusion` (for steps using `continue-on-error`)
+
+| Property | Meaning |
+|---|---|
+| `steps.<id>.outcome` | Result **before** `continue-on-error` is applied |
+| `steps.<id>.conclusion` | Result **after** `continue-on-error` is applied |
+
+```yaml
+- id: lint
+  run: npm run lint
+  continue-on-error: true       # outcome=failure, conclusion=success
+
+- if: steps.lint.outcome == 'failure'
+  run: echo "Lint failed but the job continues"
+```
+
+#### Conditions on dependent jobs
+
+If a job in `needs` is skipped or fails, the dependent job is skipped by default. Override that with a status function:
+
+```yaml
+notify:
+  needs: [build, test]
+  if: ${{ always() }}            # runs regardless of build/test result
+  runs-on: ubuntu-latest
+  steps:
+    - run: echo "Build result: ${{ needs.build.result }}"
+```
+
+`needs.<id>.result` can be `success`, `failure`, `cancelled`, or `skipped`.
+
+### Complete example
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm ci
+      - id: unit
+        run: npm test
+        continue-on-error: true
+
+      - name: Upload coverage on failure
+        if: steps.unit.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+
+      - name: Fail the job if tests failed
+        if: steps.unit.outcome == 'failure'
+        run: exit 1
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deploying..."
+
+  cleanup:
+    needs: [test, deploy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Cleanup regardless of result"
+```
+
+## 2.2 Implement dependencies between jobs
+
+
+
+### A. Default behavior
+
+Jobs run **in parallel** unless you declare a dependency with `needs`. A job with `needs` waits until every listed job has finished.
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps: [...]
+
+  test:
+    needs: build              # waits for build
+    runs-on: ubuntu-latest
+    steps: [...]
+
+  deploy:
+    needs: [build, test]      # waits for both
+    runs-on: ubuntu-latest
+    steps: [...]
+```
+
+```
+build ──► test ──► deploy
+  └──────────────────▲
+```
+
+### B. `needs` syntax
+
+| Form | Example |
+|---|---|
+| Single job | `needs: build` |
+| Multiple jobs (array) | `needs: [build, test]` |
+| Multiple jobs (list) | `needs:` followed by `- build` and `- test` |
+
+- Values are **job IDs** (the key under `jobs:`), not display `name`s.
+- **Circular dependencies** (A needs B, B needs A) make the workflow invalid.
+- A `needs` reference to a non-existent job ID is a validation error.
+- The dependency graph can fan out (one job feeds many) and fan in (many feed one).
+
+### C. What happens when a needed job fails or is skipped
+
+| Needed job result | Dependent job (default) |
+|---|---|
+| `success` | Runs |
+| `failure` | **Skipped** |
+| `cancelled` | **Skipped** |
+| `skipped` | **Skipped** |
+
+A skipped job propagates down the chain: if `B` needs `A`, and `C` needs `B`, a failure in `A` skips both `B` and `C`.
+
+#### Overriding the default
+
+Use a status function in the job-level `if`:
+
+```yaml
+notify:
+  needs: [build, test]
+  if: ${{ always() }}                  # run regardless of outcome
+  runs-on: ubuntu-latest
+  steps:
+    - run: echo "Done"
+
+rollback:
+  needs: deploy
+  if: ${{ failure() }}                 # only if a needed job failed
+  runs-on: ubuntu-latest
+  steps:
+    - run: ./rollback.sh
+```
+
+A status function removes the implicit `success()` check. Without one, `if` is combined with `success()`.
+
+**Tip:** if you want "run unless cancelled", use `!cancelled()`.
+
+### D. The `needs` context
+
+Inside a dependent job you can read data from the jobs listed in its `needs`:
+
+| Property | Meaning |
+|---|---|
+| `needs.<job_id>.result` | `success`, `failure`, `cancelled`, or `skipped` |
+| `needs.<job_id>.outputs.<name>` | Output values the job declared |
+
+Only **direct** dependencies are in the `needs` context. If `C` needs `B` and `B` needs `A`, `C` cannot read `needs.A` unless it also lists `A`.
+
+```yaml
+deploy:
+  needs: [build, test]
+  if: needs.build.result == 'success' && needs.test.result == 'success'
+```
+
+The `needs` context is available at job-level `if`, `runs-on`, `strategy`, `env` and `with` (for reusable workflow calls), and in step-level expressions.
+
+### E. Passing data between jobs
+
+Jobs run on separate runners, so the filesystem and environment variables are **not shared**. There are three mechanisms.
+
+#### Job outputs (small string values)
+
+1. A step writes to `$GITHUB_OUTPUT`.
+2. The job maps the step output to a job output.
+3. A dependent job reads `needs.<job>.outputs.<name>`.
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      image_tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - id: ver
+        run: |
+          echo "version=1.4.2" >> "$GITHUB_OUTPUT"
+          echo "tag=myapp:1.4.2" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deploying ${{ needs.build.outputs.version }}"
+```
+
+**Limits and rules**
+
+- Outputs are **strings** only. Use `toJSON()` and `fromJSON()` for structured data.
+- Each output is limited to **1 MB**, and total outputs per workflow run to **50 MB**.
+- Outputs that contain **secrets** are redacted and not passed.
+- With matrix jobs, outputs from different legs can overwrite one another, so use unique output names or artifacts.
+
+Multi-line outputs use a delimiter:
+
+```yaml
+run: |
+  {
+    echo "notes<<EOF"
+    cat CHANGELOG.md
+    echo "EOF"
+  } >> "$GITHUB_OUTPUT"
+```
+
+#### Artifacts (files)
+
+```yaml
+build:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    - run: npm ci && npm run build
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dist
+        path: dist/
+
+deploy:
+  needs: build
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: dist
+        path: dist/
+    - run: ./deploy.sh dist/
+```
+
+- In `upload-artifact@v4`, artifact names must be **unique per workflow run** (no overwriting by default).
+- Artifacts are the right choice for build outputs, test reports and binaries.
+
+#### Cache (dependencies, not handoff)
+
+`actions/cache` speeds up repeated installs but is **not guaranteed** to be present, so don't use it as the reliable way to pass build results.
+
+| Need | Use |
+|---|---|
+| Small string/flag/version | Job `outputs` |
+| Files, binaries, reports | Artifacts |
+| Speed up dependency installs | Cache |
+
+### Common dependency patterns
+
+#### Sequential pipeline
+
+```yaml
+lint:   {runs-on: ubuntu-latest, steps: [...]}
+test:   {needs: lint,  runs-on: ubuntu-latest, steps: [...]}
+build:  {needs: test,  runs-on: ubuntu-latest, steps: [...]}
+deploy: {needs: build, runs-on: ubuntu-latest, steps: [...]}
+```
+
+#### Fan-out / fan-in
+
+```yaml
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps: [...]
+  unit:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps: [...]
+  integration:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps: [...]
+  package:
+    needs: [unit, integration]     # waits for both parallel jobs
+    runs-on: ubuntu-latest
+    steps: [...]
+```
+
+```
+        ┌─► unit ───────┐
+setup ──┤               ├──► package
+        └─► integration ┘
+```
+
+- Always-run notification
+
+```yaml
+notify:
+  needs: [build, test, deploy]
+  if: ${{ always() }}
+  runs-on: ubuntu-latest
+  steps:
+    - run: |
+        echo "build:  ${{ needs.build.result }}"
+        echo "test:   ${{ needs.test.result }}"
+        echo "deploy: ${{ needs.deploy.result }}"
+```
+
+- Dynamic matrix from an earlier job
+
+```yaml
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        run: echo 'matrix=["18","20","22"]' >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+```
+
+#### Complete example
+
+```yaml
+name: Pipeline
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+      - run: npm ci && npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm test
+
+  deploy:
+    needs: [build, test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - run: ./deploy.sh "${{ needs.build.outputs.version }}"
+
+  notify:
+    needs: [build, test, deploy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Pipeline finished"
+```
+
+
+
+
+
+
 
 

@@ -171,7 +171,7 @@ Read the data in the workflow:
 
 ---
 
-## 1.2 Choose the appropriate scope, permissions, and events for workflow automation
+## 1.2 Scope, permissions, and events
 
 Choose the Appropriate Scope, Permissions, and Events for Workflow Automation
 
@@ -320,7 +320,9 @@ jobs:
 
 ---
 
-## 1.3 Define and validate `workflow_dispatch` inputs (types, required status, defaults) and pass that data to reusable workflows through `workflow_call` with input and secret mapping
+## 1.3 `workflow_dispatch` and `workflow_call` 
+
+Define and validate `workflow_dispatch` inputs (types, required status, defaults) and pass that data to reusable workflows through `workflow_call` with input and secret mapping
 
 This topic is about **creating workflows that accept parameters when manually executed and passing those parameters to another reusable workflow.**
 

@@ -1230,10 +1230,249 @@ jobs:
       - run: echo "Pipeline finished"
 ```
 
+## 2.3 Use workflow commands and environment variables
 
 
 
+### A. Overview
 
+| Mechanism | Purpose | How it's used |
+|---|---|---|
+| **Workflow commands** | Talk to the runner: annotations, log grouping, masking | `echo "::command::message"` written to stdout |
+| **Environment files** | Set env vars, outputs, PATH, summaries | Append to `$GITHUB_ENV`, `$GITHUB_OUTPUT`, `$GITHUB_PATH`, `$GITHUB_STEP_SUMMARY` |
+| **Environment variables** | Pass config to steps | `env:` at workflow, job or step level, plus defaults set by GitHub |
+
+### B. Workflow commands (stdout syntax)
+
+```
+::command parameter1={data},parameter2={data}::{command value}
+```
+
+#### Logging and annotation commands
+
+| Command | Effect |
+|---|---|
+| `::debug::msg` | Debug message, shown only when step debug logging is enabled (`ACTIONS_STEP_DEBUG=true`) |
+| `::notice::msg` | Notice annotation |
+| `::warning::msg` | Warning annotation |
+| `::error::msg` | Error annotation (does **not** fail the step by itself) |
+| `::group::title` and `::endgroup::` | Collapsible log section |
+| `::add-mask::value` | Redacts a value in all later logs |
+| `::stop-commands::token` and `::token::` | Pauses and resumes command processing |
+
+**Annotation parameters** (optional): `title`, `file`, `line`, `endLine`, `col`, `endColumn`.
+
+```yaml
+steps:
+  - name: Annotate
+    run: |
+      echo "::notice title=Build::Build started"
+      echo "::warning file=app.js,line=10,col=5::Deprecated API"
+      echo "::error file=app.js,line=42::Null pointer"
+
+  - name: Grouped logs
+    run: |
+      echo "::group::Install dependencies"
+      npm ci
+      echo "::endgroup::"
+
+  - name: Mask a runtime value
+    run: |
+      TOKEN=$(./get-token.sh)
+      echo "::add-mask::$TOKEN"
+      echo "TOKEN=$TOKEN" >> "$GITHUB_ENV"
+```
+
+**Key points**
+
+- `::error::` only creates an annotation. To fail the step, exit non-zero (`exit 1`).
+- `::add-mask::` only works for values emitted **after** the command runs.
+- `::stop-commands::` prevents untrusted log output from being interpreted as commands. Use a random token.
+- Workflow commands work from any shell, since they are plain text on stdout.
+
+### C. Environment files
+
+Append `NAME=value` lines to the file whose path is held in the variable.
+
+| File variable | Effect | Scope |
+|---|---|---|
+| `$GITHUB_ENV` | Sets an env var | **Subsequent** steps in the same job |
+| `$GITHUB_OUTPUT` | Sets a step output | Read via `steps.<id>.outputs.<name>`; job outputs go to other jobs |
+| `$GITHUB_PATH` | Prepends a directory to `PATH` | Subsequent steps in the job |
+| `$GITHUB_STEP_SUMMARY` | Adds Markdown to the run summary page | Per step (1 MiB limit) |
+| `$GITHUB_STATE` | Passes data from an action's `pre`/`main` to `post` | Used inside actions |
+
+```yaml
+steps:
+  - id: meta
+    run: |
+      echo "VERSION=1.2.3" >> "$GITHUB_ENV"        # env var for later steps
+      echo "sha_short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"   # step output
+      echo "$HOME/.local/bin" >> "$GITHUB_PATH"    # extend PATH
+      echo "### Build OK :rocket:" >> "$GITHUB_STEP_SUMMARY"
+
+  - run: echo "Version $VERSION / ${{ steps.meta.outputs.sha_short }}"
+```
+
+#### Multi-line values (delimiter syntax)
+
+```yaml
+run: |
+  {
+    echo "CHANGELOG<<EOF"
+    cat CHANGELOG.md
+    echo "EOF"
+  } >> "$GITHUB_ENV"
+```
+
+Use a delimiter that can't appear in the content. A random one is safest against injection.
+
+#### PowerShell on Windows
+
+```yaml
+- shell: pwsh
+  run: |
+    "VERSION=1.2.3" | Out-File -FilePath $env:GITHUB_ENV -Append
+    "key=value"     | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+```
+
+#### Deprecated commands
+
+| Old | Replacement |
+|---|---|
+| `::set-output name=x::v` | `echo "x=v" >> $GITHUB_OUTPUT` |
+| `::save-state name=x::v` | `echo "x=v" >> $GITHUB_STATE` |
+| `::set-env name=x::v` | `echo "x=v" >> $GITHUB_ENV` (disabled) |
+| `::add-path::dir` | `echo "dir" >> $GITHUB_PATH` (disabled) |
+
+### D. Environment variables
+
+#### Scopes (most specific wins)
+
+```yaml
+env:                       # workflow level: all jobs
+  APP_ENV: ci
+  LOG_LEVEL: info
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:                   # job level: all steps in this job
+      LOG_LEVEL: debug
+    steps:
+      - run: echo "$APP_ENV $LOG_LEVEL"      # ci debug
+      - env:               # step level: this step only
+          LOG_LEVEL: trace
+        run: echo "$LOG_LEVEL"               # trace
+```
+
+Precedence: **step > job > workflow**.
+
+#### Default environment variables
+
+Set automatically on every runner:
+
+| Variable | Value |
+|---|---|
+| `CI`, `GITHUB_ACTIONS` | `true` |
+| `GITHUB_REPOSITORY` | `owner/repo` |
+| `GITHUB_SHA` | Commit SHA that triggered the run |
+| `GITHUB_REF`, `GITHUB_REF_NAME`, `GITHUB_REF_TYPE` | Full ref, short name, `branch`/`tag` |
+| `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH` | Trigger name, path to event JSON payload |
+| `GITHUB_ACTOR` | User who triggered the run |
+| `GITHUB_WORKFLOW`, `GITHUB_JOB` | Workflow name, job ID |
+| `GITHUB_RUN_ID`, `GITHUB_RUN_NUMBER`, `GITHUB_RUN_ATTEMPT` | Run identifiers |
+| `GITHUB_WORKSPACE` | Checkout directory |
+| `RUNNER_OS`, `RUNNER_ARCH` | `Linux`/`Windows`/`macOS`, `X64`/`ARM64` |
+| `RUNNER_TEMP`, `RUNNER_TOOL_CACHE` | Temp dir (cleaned per job), tool cache |
+
+**Rule:** you can't override `GITHUB_*` and `RUNNER_*` variables (via `env` or `$GITHUB_ENV`). `CI` is an exception.
+
+#### Two ways to read a variable: they evaluate at different times
+
+| Syntax | Evaluated by | When |
+|---|---|---|
+| `${{ env.NAME }}` | GitHub Actions | Before the step is sent to the runner |
+| `$NAME` (bash) / `$env:NAME` (pwsh) / `%NAME%` (cmd) | The shell | At runtime on the runner |
+
+```yaml
+- run: echo "${{ env.APP_ENV }}"   # text substituted into the script
+- run: echo "$APP_ENV"             # shell reads the real variable
+```
+
+Variables written to `$GITHUB_ENV` are **not** available in `${{ env.* }}` within the same step. They apply to later steps only.
+
+#### Where the `env` context is available
+
+| Location | `env` context? |
+|---|---|
+| Step `run`, `with`, `env`, `if`, `name` | Yes |
+| `jobs.<id>.runs-on` | No |
+| `jobs.<id>.if` | No |
+| Workflow-level `env` itself | No (use `github`, `secrets`, `vars`, `inputs`) |
+
+#### `env` vs `vars` vs `secrets`
+
+| | `env` | `vars` | `secrets` |
+|---|---|---|---|
+| Defined in | Workflow file | Repo, environment or org settings | Repo, environment or org settings |
+| Purpose | Local, per-run config | Non-sensitive shared config | Sensitive values |
+| Log masking | No | No | Yes |
+| Access | `env.X` / `$X` | `vars.X` | `secrets.X` |
+
+### E. Security: avoid script injection
+
+Don't interpolate untrusted input (PR titles, branch names, issue bodies) directly into `run`. GitHub substitutes it **before** the shell parses the script.
+
+```yaml
+# VULNERABLE
+- run: echo "${{ github.event.pull_request.title }}"
+
+# SAFE: pass through an env var; the shell treats it as data
+- env:
+    PR_TITLE: ${{ github.event.pull_request.title }}
+  run: echo "$PR_TITLE"
+```
+
+### Complete example
+
+```yaml
+name: Commands and Env
+
+on: [push]
+
+env:
+  APP_ENV: ci
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    env:
+      LOG_LEVEL: info
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        name: Compute metadata
+        run: |
+          echo "BUILD_ID=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+
+      - name: Use values
+        run: |
+          echo "::group::Details"
+          echo "Env: $APP_ENV, Build: $BUILD_ID"
+          echo "SHA: ${{ steps.meta.outputs.short_sha }}"
+          echo "::endgroup::"
+          echo "::notice title=Info::OS is $RUNNER_OS"
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          echo "### Result" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Build \`$BUILD_ID\` on **$RUNNER_OS**" >> "$GITHUB_STEP_SUMMARY"
+```
 
 
 

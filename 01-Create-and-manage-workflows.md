@@ -3246,6 +3246,20 @@ Public repos allow 1 to 90 days. Private repos can go higher, up to the maximum 
 
 ### 4. REST API operations
 
+This section of the topic discusses how to use the GitHub REST API to automatically and programmatically manage the lifecycle of logs, artifacts, and workflow executions, applying retention policies at the organization or repository level.
+
+The central idea is to move away from manual management (clicking on the web interface) and start using scripts or tools that call API endpoints to: query existing data, change the default retention time, and delete items before they expire, freeing up storage space and reducing costs.
+
+When the topic says "apply retention policies through REST APIs," the flow is:
+
+- You (or a scheduled script, a cron job, a governance tool) initiate the call.
+- You perform a GET /repos/{owner}/{repo}/actions/artifacts to list what exists.
+- You analyze the expiration dates.
+- You perform a DELETE to remove what is no longer needed.
+
+In other words: you pull the information and act on demand. GitHub doesn't notify you of anything; you just go there and do it.
+
+
 Authenticate with a token that has appropriate permissions: classic PATs need `repo` (and `admin:org` for org settings), or use fine-grained "Actions" and "Administration" permissions. `GITHUB_TOKEN` can manage artifacts and caches in its own repo if `actions: write` is granted.
 
 **Retention settings** (confirmed in the current GitHub docs):

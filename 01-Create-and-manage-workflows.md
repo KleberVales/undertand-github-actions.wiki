@@ -18,7 +18,7 @@
 
 # 3. Manage Workflow Execution and Outputs
 
-## 3.1 Configure caching and artifact management; apply retention policies through REST APIs (logs, artifacts, workflow runs) at the organization/repository level
+## 3.1 Caching, artifact management, and retention via REST APIs
 ## 3.2 Pass data between jobs and steps (artifacts, outputs, environment files via `GITHUB_ENV` and `GITHUB_OUTPUT`, reusable workflow outputs)
 ## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY` for rich Markdown reports (test results, coverage, links)
 ## 3.4 Add workflow status badges and environment protections

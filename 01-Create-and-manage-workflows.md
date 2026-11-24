@@ -3174,3 +3174,137 @@ jobs:
       - run: npm ci && npm test
 ```
 
+# 3. Manage Workflow Execution and Outputs
+
+## 3.1 Caching, artifact management, and retention via REST APIs
+
+Configure caching and artifact management; apply retention policies through REST APIs (logs, artifacts, workflow runs) at the organization/repository level
+
+### 1. Caching (`actions/cache`)
+
+Caches speed up workflows by reusing files that rarely change, such as dependencies and build outputs, across runs.
+
+To avoid having to download every time, the files are kept in the cache.
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: ~/.npm
+    key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
+    restore-keys: |
+      ${{ runner.os }}-npm-
+```
+
+- **`key`**: an exact-match lookup. On a hit, the cache is restored. On a miss, the job runs and a new cache is saved in a post-step if the job succeeds. Using `hashFiles()` on a lockfile invalidates the cache when dependencies change.
+- **`restore-keys`**: ordered prefix fallbacks used on a miss. A partial match restores the cache but still saves a new one under the exact key.
+- **`cache-hit` output**: `true` only on an exact key match.
+- **Split actions**: `actions/cache/restore` and `actions/cache/save` let you restore and save at different points.
+- **Setup action shortcuts**: `setup-node`, `setup-python`, and `setup-java` have a built-in `cache:` input.
+
+**Scope and limits (commonly tested):**
+- A workflow can restore caches from its **current branch** and the **default branch**. A PR can also restore from its **base branch**. Sibling branches cannot see each other's caches.
+- Default repo cache limit is **10 GB**. When exceeded, the **least recently used** caches are evicted.
+- Caches not accessed for **7 days** are evicted.
+- Caches are for **dependencies and build outputs**. They are not for passing results between jobs; use artifacts for that.
+
+### 2. Artifact management (`upload-artifact` / `download-artifact`)
+
+Artifacts persist files **produced by a workflow run**, such as test reports, binaries, and logs. They are also the way to share files between jobs.
+
+```yaml
+- uses: actions/upload-artifact@v4
+  with:
+    name: test-results
+    path: reports/
+    retention-days: 14
+    if-no-files-found: error
+
+# in another job
+- uses: actions/download-artifact@v4
+  with:
+    name: test-results
+```
+
+- **`retention-days`**: per-artifact override. It can only be **lower than or equal to** the repo/org maximum, never higher.
+- **v4 behavior**: artifact names must be **unique within a run** (no more silently merging into the same name). Use `merge-multiple` on download to combine matrix artifacts.
+- Artifacts count against storage quota, so keep retention short for large or disposable files.
+
+**Cache vs. artifact:** a cache is keyed and reused *across* runs to save time. An artifact belongs to *one* run and is for sharing or preserving outputs.
+
+### 3. Retention policies
+
+**Default retention is 90 days** for artifacts, logs, and workflow runs. It can be changed at several levels, with the lower level limited by the higher one:
+
+| Level | Where it's set |
+|---|---|
+| Enterprise | Enterprise policies (sets the ceiling) |
+| Organization | Org Settings → Actions → General |
+| Repository | Repo Settings → Actions → General |
+| Per artifact | `retention-days` in the workflow |
+
+Public repos allow 1 to 90 days. Private repos can go higher, up to the maximum their org or enterprise allows.
+
+### 4. REST API operations
+
+Authenticate with a token that has appropriate permissions: classic PATs need `repo` (and `admin:org` for org settings), or use fine-grained "Actions" and "Administration" permissions. `GITHUB_TOKEN` can manage artifacts and caches in its own repo if `actions: write` is granted.
+
+**Retention settings** (confirmed in the current GitHub docs):
+
+```bash
+# Get org artifact & log retention
+gh api /orgs/{org}/actions/permissions/artifact-and-log-retention
+# → { "days": 90, "maximum_allowed_days": 365 }
+
+# Set it
+gh api -X PUT /orgs/{org}/actions/permissions/artifact-and-log-retention \
+  -F days=30
+
+# Repository level (same path pattern)
+gh api -X PUT /repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention \
+  -F days=30
+```
+
+**Artifacts:**
+
+```bash
+GET    /repos/{owner}/{repo}/actions/artifacts                 # list
+GET    /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts   # per run
+DELETE /repos/{owner}/{repo}/actions/artifacts/{artifact_id}   # delete one
+```
+
+**Workflow runs and logs:**
+
+```bash
+GET    /repos/{owner}/{repo}/actions/runs                      # list runs
+DELETE /repos/{owner}/{repo}/actions/runs/{run_id}             # delete a run
+DELETE /repos/{owner}/{repo}/actions/runs/{run_id}/logs        # delete only its logs
+```
+
+**Caches:**
+
+```bash
+GET    /repos/{owner}/{repo}/actions/cache/usage               # repo usage
+GET    /orgs/{org}/actions/cache/usage                         # org usage
+GET    /repos/{owner}/{repo}/actions/caches                    # list caches
+DELETE /repos/{owner}/{repo}/actions/caches/{cache_id}         # delete by ID
+DELETE /repos/{owner}/{repo}/actions/caches?key={key}          # delete by key
+```
+
+Newer endpoints also let you get and set a repo's **cache retention limit** and **storage limit**, and there are enterprise-level equivalents.
+
+**Example cleanup: delete old runs with the CLI:**
+
+```bash
+gh api repos/{owner}/{repo}/actions/runs --paginate \
+  --jq '.workflow_runs[] | select(.created_at < "2026-08-01") | .id' |
+  xargs -I{} gh api -X DELETE repos/{owner}/{repo}/actions/runs/{}
+```
+
+## 3.2 Pass data between jobs and steps (artifacts, outputs, environment files via `GITHUB_ENV` and `GITHUB_OUTPUT`, reusable workflow outputs)
+
+
+## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY` for rich Markdown reports (test results, coverage, links)
+
+
+## 3.4 Add workflow status badges and environment protections
+

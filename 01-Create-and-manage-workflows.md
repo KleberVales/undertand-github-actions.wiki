@@ -3357,6 +3357,21 @@ steps:
 
 The $GITHUB_ENV is useful for configurations that need to be read as traditional environment variables in later scripts. It's important to remember that it only affects subsequent steps, not the current step that wrote it.
 
+**GITHUB_ENV: environment variable for subsequent steps**
+
+When the goal is to define an environment variable that is available to all subsequent steps of the job, $GITHUB_ENV is used. The difference compared to output is subtle, but practical: while output is accessed via the steps context, the environment variable is accessed via env or directly in the shell.
+
+```yaml
+steps:
+  - name: Configurar ambiente
+    run: echo "MINHA_VAR=valor" >> "$GITHUB_ENV"
+
+  - name: Ler ambiente
+    run: echo "O valor é ${{ env.MINHA_VAR }}"
+```
+
+The $GITHUB_ENV is useful for configurations that need to be read as traditional environment variables in later scripts. It's important to remember that it only affects subsequent steps, not the current step that wrote it.
+
 ### Jobs
 
 **Job Outputs: transitioning between different jobs**

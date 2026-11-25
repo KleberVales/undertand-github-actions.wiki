@@ -20,7 +20,7 @@
 
 ## 3.1 Caching, artifact management, and retention via REST APIs
 ## 3.2 Pass data between jobs and steps 
-## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY` for rich Markdown reports (test results, coverage, links)
+## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY`
 ## 3.4 Add workflow status badges and environment protections
 
 ---

@@ -19,7 +19,7 @@
 # 3. Manage Workflow Execution and Outputs
 
 ## 3.1 Caching, artifact management, and retention via REST APIs
-## 3.2 Pass data between jobs and steps (artifacts, outputs, environment files via `GITHUB_ENV` and `GITHUB_OUTPUT`, reusable workflow outputs)
+## 3.2 Pass data between jobs and steps 
 ## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY` for rich Markdown reports (test results, coverage, links)
 ## 3.4 Add workflow status badges and environment protections
 
@@ -3314,7 +3314,111 @@ gh api repos/{owner}/{repo}/actions/runs --paginate \
   xargs -I{} gh api -X DELETE repos/{owner}/{repo}/actions/runs/{}
 ```
 
-## 3.2 Pass data between jobs and steps (artifacts, outputs, environment files via `GITHUB_ENV` and `GITHUB_OUTPUT`, reusable workflow outputs)
+## 3.2 Pass data between jobs and steps 
+
+Pass data between jobs and steps (artifacts, outputs, environment files via `GITHUB_ENV` and `GITHUB_OUTPUT`, reusable workflow outputs)
+
+### Steps
+
+Data is passed between steps of the same job, and the two mechanisms for this are GITHUB_OUTPUT (point value via steps.<id>.outputs) and GITHUB_ENV (environment variable for subsequent steps).
+
+**GITHUB_OUTPUT: Output of a step**
+
+The $GITHUB_OUTPUT file is used by a step to declare a value that can be consumed by subsequent steps within the same job.
+
+Writing is done by appending the key=value pair to the file, and reading is done using the reference steps.<step_id>.outputs.<key>.
+
+Practical example:
+
+``ỳaml
+steps:
+  - name: Definir versão
+    id: versao
+    run: echo "numero=1.2.3" >> "$GITHUB_OUTPUT"
+
+  - name: Usar versão
+    run: echo "A versão é ${{ steps.versao.outputs.numero }}"
+```
+
+It's important to note that $GITHUB_OUTPUT is emptied after the step finishes, so don't try to read it directly in a later step; use the steps...outputs reference to retrieve the value.
+
+**GITHUB_ENV: Environment variable for subsequent steps**
+
+When the goal is to define an environment variable that is available for all subsequent steps of the job, $GITHUB_ENV is used. The difference compared to output is subtle, but practical: while output is accessed via the steps context, the environment variable is accessed via env or directly in the shell.
+
+```yaml
+steps:
+  - name: Configurar ambiente
+    run: echo "MINHA_VAR=valor" >> "$GITHUB_ENV"
+
+  - name: Ler ambiente
+    run: echo "O valor é ${{ env.MINHA_VAR }}"
+```
+
+The $GITHUB_ENV is useful for configurations that need to be read as traditional environment variables in later scripts. It's important to remember that it only affects subsequent steps, not the current step that wrote it.
+
+### Jobs
+
+**Job Outputs: transitioning between different jobs**
+
+To transfer data from one job to another, the approach is to declare outputs at the source job level and reference them in the destination job using the needs dependency.
+
+In the original job:
+
+```yaml
+jobs:
+  job_origem:
+    runs-on: ubuntu-latest
+    outputs:
+      caminho_artefato: ${{ steps.build.outputs.caminho }}
+    steps:
+      - id: build
+        run: echo "caminho=./dist/app.zip" >> "$GITHUB_OUTPUT"
+```
+
+Destination job:
+
+```yaml
+  job_destino:
+    needs: job_origem
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "O caminho é ${{ needs.job_origem.outputs.caminho_artefato }}"
+```
+
+The syntax `needs.<job_id>.outputs.<name>` is the official way to access these values.
+
+**Artifacts: bulky files and data**
+
+When the data to be passed consists of files (logs, binaries, reports), the best practice is to use artifacts instead of trying to serialize content into variables. The source job uploads the file using actions/upload-artifact, and the destination job (or a later step) downloads it using actions/download-artifact.
+
+### Workflows
+
+Reusable workflows (called via `uses:`) can also expose outputs to the calling workflow. The structure is similar to that of jobs: outputs are declared in the `workflow_call` trigger, mapping to the outputs of the internal job.
+
+In the reusable workflow:
+
+```yaml
+on:
+  workflow_call:
+    outputs:
+      resultado:
+        value: ${{ jobs.build.outputs.resultado_final }}
+```
+
+In the calling workflow:
+
+```yaml
+jobs:
+  chamar_build:
+    uses: org/repo/.github/workflows/build.yml@main
+
+  usar_resultado:
+    needs: chamar_build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Resultado: ${{ needs.chamar_build.outputs.resultado }}"
+```
 
 
 ## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY` for rich Markdown reports (test results, coverage, links)

@@ -3436,7 +3436,37 @@ jobs:
 ```
 
 
-## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY` for rich Markdown reports (test results, coverage, links)
+## 3.3 Generate job summaries using `GITHUB_STEP_SUMMARY`
+
+Generate job summaries using `GITHUB_STEP_SUMMARY` for rich Markdown reports (test results, coverage, links)
+
+GITHUB_STEP_SUMMARY is the native, dependency-free way to transform the workflow execution page into a readable results dashboard, reducing the need to delve into logs and speeding up fault diagnosis.
+
+This allows you to generate rich Markdown reports directly on the workflow execution summary page, without having to open logs or download artifacts. This solves a common practical problem: when tests fail, the developer needs to sift through extensive logs or download files to understand what happened. With GITHUB_STEP_SUMMARY, information such as test results, coverage, and links are immediately visible in the GitHub interface.
+
+**How GITHUB_STEP_SUMMARY Works**
+
+Each step in a job receives an environment variable called GITHUB_STEP_SUMMARY, which contains the path to a file unique to that step. Everything you write in this file will be interpreted as GitHub Flavored Markdown (including tables, titles, lists, emojis, code blocks, and even Mermaid diagrams) and rendered in the "Summary" tab of the execution, after the step finishes.
+
+The writing is done with simple redirection:
+
+```bash
+echo "## Resultados dos Testes" >> "$GITHUB_STEP_SUMMARY"
+echo "- ✅ 42 passaram" >> "$GITHUB_STEP_SUMMARY"
+echo "- ❌ 2 falharam" >> "$GITHUB_STEP_SUMMARY"
+```
+
+When a job finishes, GitHub groups the summaries of all steps into a single Job Summary, ordered by the completion time of each job. If multiple jobs generate summaries, they appear sequentially on the page.
+
+Key features and limitations
+
+| Feature | Detail |
+| :--- | :--- |
+| **Step Isolation** | Each step has its own summary file. Malformed Markdown in one step does not break the rendering of the others. |
+| **Size Limit** | Maximum of **1 MiB per step**. If exceeded, the upload fails and an error note is created, but the step/job does not fail because of this. |
+| **Display Limit** | A maximum of **20 step summaries** are displayed per job. If you need more sections, group everything into a single step. |
+| **Replacement and Removal** | Use `>` to overwrite the content of the current step (instead of `>>` to append) or delete the file to remove the summary. |
+| **Secret Masking** | Logged secrets are automatically masked in the summary, as well as in the logs. |
 
 
 ## 3.4 Add workflow status badges and environment protections

@@ -3471,3 +3471,26 @@ Key features and limitations
 
 ## 3.4 Add workflow status badges and environment protections
 
+### Workflow Status Badges
+
+Badges are dynamic images that indicate whether a workflow is succeeding or failing. The most common place to insert them is in the repository's README.md file, but they can be used on any web page. By default, the badge reflects the status of the repository's default branch.
+
+The basic structure of a URL is:
+
+```text
+https://github.com/OWNER/REPOSITORY/actions/workflows/WORKFLOW-FILE/badge.svg
+```
+
+To insert it into the README via Markdown:
+
+```markdown
+![CI](https://github.com/OWNER/REPOSITORY/actions/workflows/ci.yml/badge.svg)
+```
+
+It's possible to customize the badge with query parameters:
+
+- `?branch=BRANCH-NAME` to display the status of a specific branch (e.g., feature-1).
+- `?event=push` to show only the status of executions triggered by a specific event.
+
+GitHub also offers a graphical interface to generate the badge's Markdown: simply access the Actions tab, select the desired workflow, and click Create status badge.
+

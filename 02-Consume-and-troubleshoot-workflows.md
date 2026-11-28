@@ -177,6 +177,133 @@ This confirms the `run: npm test` step from the configuration actually executed 
 **If a configured step does not appear in the logs,** the step's `if:` condition likely evaluated to false, or an earlier step failed and prevented subsequent steps from running (unless `continue-on-error` was set).
 
 ## 1.2 Diagnose failed workflow executions using logs and execution history.
+
+This section teaches you a systematic method to go from "the workflow is red" to a specific failing step, a classified root cause, and an evidence-backed decision. Diagnosis is not guessing—it is narrowing the search space using execution history and logs until only one explanation remains.
+
+### Core Principle: Narrow Before You Read
+
+Failed runs contain noise. Most runs fail in one job; the remaining jobs and steps are irrelevant . Your first task is not to read everything, but to **locate the first meaningful failure**. Later errors are often consequences of the first one, not independent problems .
+
+The diagnostic sequence follows a strict narrowing order:
+
+| Step | Action | Purpose |
+|---|---|---|
+| 1 | List runs on the relevant branch | Find the failed run and confirm it matches the code you care about  |
+| 2 | Confirm the run's `head_sha` and `head_branch` | Avoid diagnosing a stale commit already fixed  |
+| 3 | Identify failing jobs | Ignore successful jobs; focus on the earliest failure  |
+| 4 | Locate the first failed step | This is where the root cause lives  |
+| 5 | Read the log context around that step | Extract the actual error, not symptoms |
+| 6 | Classify the failure | Decide whether a rerun is even meaningful  |
+
+### Step 1: Locate the Failed Run
+
+From the GitHub Actions UI, navigate to the workflow and select the failed run. Failed steps are automatically expanded on the run page .
+
+From the CLI, list recent runs and filter for failures:
+
+```bash
+gh run list --branch "$(git rev-parse --abbrev-ref HEAD)" --limit 10
+```
+
+Look at the `status` and `conclusion` columns. Note the numeric run ID for failures .
+
+**Critical distinction:** `status` describes lifecycle position (`queued`, `in_progress`, `completed`). `conclusion` describes outcome (`success`, `failure`, `cancelled`, `timed_out`) and only exists after completion . Reading `status: completed` as "it worked" is a common diagnostic error.
+
+### Step 2: Narrow to the Failing Job and Step
+
+On the run summary page, the visualization graph or Jobs list shows each job's conclusion. Click the failing job. Failed steps expand automatically .
+
+From the CLI, retrieve only the failed logs—this is the most efficient starting point:
+
+```bash
+gh run view <run-id> --log-failed
+```
+
+If `--log-failed` returns no output, the step may have been **skipped** rather than failed. Use `--log` to see the full execution .
+
+To identify the failing step structurally, inspect the job details:
+
+```bash
+gh run view <run-id> --json conclusion,jobs
+```
+
+This returns job-level conclusions. For step-level granularity, the API endpoint `GET /repos/{owner}/{repo}/actions/jobs/{job_id}` returns a `steps` array with per-step `conclusion` values . The **first** step with `conclusion: failure` is your target .
+
+### Step 3: Extract the Error from Logs
+
+Once you have the failing step's log section, search for the actual error, not the cascade. Useful filters:
+
+```bash
+gh run view <run-id> --log-failed 2>&1 | grep -E "FAIL|Error|error:|NOT_FOUND" | head -20
+```
+
+This surfaces the distinctive failure lines while suppressing noise .
+
+**What to record from the log:** the failing job name, step name, primary error message, relevant file paths or line numbers, test names, and any version or timing information that appears in the error context .
+
+### Step 4: Classify the Failure Before Acting
+
+Classification determines whether a rerun is meaningful. Rerunning a configuration error or a genuine code failure wastes time and obscures evidence .
+
+| Classification | Evidence Pattern | Rerun? |
+|---|---|---|
+| **Code failure** | Test assertion fails, compile error, lint violation | No—fix the code |
+| **Infrastructure failure** | Runner lost, timeout, connection reset midway through a step | One rerun is reasonable  |
+| **Configuration failure** | Missing secret, permission denied, bad ref, invalid YAML | No—fix configuration first |
+| **Cancelled** | A person cancelled, or concurrency rule superseded | Not a failure—investigate why it was cancelled |
+| **Flaky/timing-sensitive** | Test passes and fails intermittently without code changes | Address flakiness; reruns are a temporary workaround |
+
+A workflow that goes green on the third identical rerun is a **finding about flakiness**, not a fix .
+
+### Step 5: Correlate with Execution History
+
+Logs alone do not reveal whether a failure is new or recurring. Execution history provides context that changes the diagnosis.
+
+**Check the attempt number.** A rerun adds an `attempt` rather than replacing the original. An apparently new failure may be the third look at an old problem. Check before proposing another rerun .
+
+**Compare with recent successful runs.** If the same job passed on the previous commit, inspect what changed between the two `head_sha` values. Changes in dependencies, environment variables, or workflow configuration are prime suspects .
+
+**Search for the same error pattern in recent history.** Filtering by failure status and scanning several recent runs reveals whether the failure is isolated or systemic:
+
+```bash
+gh run list --status failure --limit 5
+```
+
+If multiple branches or PRs fail with the same error, the root cause is likely in shared configuration or a dependency, not in the changed code .
+
+### Step 6: Verify Secrets and Environment Differences
+
+Two failure patterns deserve specific attention because they are invisible in the code diff:
+
+**Secrets misconfigured or empty.** Symptoms include all API tests failing with auth or not-found errors while unit tests pass. Verify secret names exist (values are masked):
+
+```bash
+gh secret list
+```
+
+A common pitfall: `gh secret set NAME --body -` sets the literal value `-`, not stdin. Omit `--body` to read from stdin .
+
+**Tests pass locally but fail in CI.** Environment differences—whitespace in variables, missing values, different tool versions—cause this. Add diagnostic logging for variable lengths or trimmed values in a temporary step, then remove it after diagnosis .
+
+### Step 7: Decide and Document
+
+After classification and evidence gathering, make an explicit decision:
+
+- If the failure is a **code or configuration** issue, report the failing step, the error evidence, and the specific file or setting to change. Do not rerun .
+- If the failure is **infrastructure**, propose a **failed-jobs-only rerun** (`rerun_failed_jobs`) rather than rerunning the entire workflow. This preserves successful job logs and is cheaper .
+- If the cause remains **uncertain**, state the confidence level and identify what evidence would confirm or refute each hypothesis. Do not present a guess as fact .
+
+### Common Diagnostic Pitfalls
+
+| Pitfall | Consequence | Correction |
+|---|---|---|
+| Reading `status` instead of `conclusion` | Treating a completed failure as success | Check `conclusion` field  |
+| Diagnosing the latest error in the log | Treating a downstream symptom as the cause | Find the **first** failed step  |
+| Rerunning without changing anything | Wastes resources; hides flakiness | Classify first; rerun only infrastructure failures  |
+| Ignoring the attempt number | Re-diagnosing an old problem | Check `attempt` before acting  |
+| Assuming `--log-failed` is empty means success | Skipped steps produce no failed logs | Use `--log` to see skipped steps  |
+
 ## 1.3 Expand and interpret YAML anchors, aliases, and merged mappings when analyzing workflow configuration.
+
 ## 1.4 Interpret matrix expansions, correlate job names to matrix axes, analyze failures across variants, and selectively re-execute individual matrix jobs.
 

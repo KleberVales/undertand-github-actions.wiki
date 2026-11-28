@@ -52,7 +52,7 @@ To diagnose these problems, you need to understand two primary sources of inform
 1. Workflow logs: Detailed records of what happened during workflow execution.  
 2. Execution history: Information about previous and current workflow runs, including their status, jobs, duration, and failure details.
 
-### Understanding workflow execution history
+### 1.1.2 Understanding workflow execution history
 
 GitHub Actions stores information about every workflow execution.
 
@@ -65,7 +65,7 @@ You can access this information through:
 
 <img width="953" height="505" alt="Screenshot from 2026-11-28 17-30-17" src="https://github.com/user-attachments/assets/9c87c027-b19b-40c5-b7a2-d5fbc725c879" />
 
-#### 1.1.2 Workflow run information
+#### Workflow run information
 
 A workflow run provides information such as:
 
@@ -94,7 +94,7 @@ By examining execution history, you can compare:
 
 This helps narrow down the possible cause.
 
-#### 1.1.3 Workflow run statuses
+#### Workflow run statuses
 
 You should recognize the following statuses:
 
@@ -110,11 +110,69 @@ timed_out | Execution exceeded its allowed time
 
 Important distinction: A skipped job does not necessarily indicate an error. It may have been skipped because its condition evaluated to false or because a dependency did not succeed.
 
-### Understanding workflow logs
+### 1.1.3 Understanding workflow logs
 
 Logs are records generated during workflow execution.
 
 They allow you to inspect what happened inside each job and step.
+
+<img width="962" height="496" alt="Screenshot from 2026-11-28 17-35-33" src="https://github.com/user-attachments/assets/d57fb615-211a-41c5-bb50-72bfc2232234" />
+
+#### Workflow hierarchy
+
+A GitHub Actions workflow has the following structure:
+
+<img width="943" height="563" alt="Screenshot from 2026-11-28 17-37-07" src="https://github.com/user-attachments/assets/c5f1d4f5-c1c6-496f-9b49-eace95f5eff4" />
+
+The hierarchy is:
+
+- Workflow run: the complete execution.
+- Job: a group of steps executed on a runner.
+- Step: an individual action or command.
+
+Diagnostic strategy: Start with the failed job, expand it, and inspect the failed step. Then examine the surrounding log entries to understand the context.
+
+### Common workflow failures and how to diagnose them
+
+For exam purposes, it is important to recognize typical error messages and associate them with their probable causes.
+
+#### Configuration errors
+
+These occur when the workflow YAML configuration is incorrect.
+
+Example:
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: ./gradlew build
+        with:
+          java-version: '21'
+``` 
+
+Problem: with is not a general configuration property for a run step. It supplies inputs to an action that accepts them.
+
+The correct configuration would put Java setup in a separate action:
+
+``ỳaml
+- name: Setup Java
+  uses: actions/setup-java@v4
+  with:
+    distribution: temurin
+    java-version: '21'
+
+- name: Build
+  run: ./gradlew build
+```
+
+Diagnostic clue: Workflow syntax or validation errors may prevent a workflow from starting at all.
 
 ## 1.3 Expand and interpret YAML anchors, aliases, and merged mappings when analyzing workflow configuration.
 

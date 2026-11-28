@@ -161,7 +161,7 @@ Problem: with is not a general configuration property for a run step. It supplie
 
 The correct configuration would put Java setup in a separate action:
 
-``ỳaml
+```yaml
 - name: Setup Java
   uses: actions/setup-java@v4
   with:

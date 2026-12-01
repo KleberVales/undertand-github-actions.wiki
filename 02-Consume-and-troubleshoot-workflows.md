@@ -55,6 +55,70 @@ When troubleshooting, first check the `on` field to confirm if the type of event
 
 **effects**
 
+The Effect is the system's consequent response to the triggering event. While the Trigger is in the `on:` field, the Effect is declared in the execution structure: `jobs:`, `steps:`, `run:` / `uses:`.
+
+- Macro level: jobs:
+
+The jobs: block is the first layer of the effect. Each job declares a unit of work that will be executed when the trigger occurs.
+
+```yaml
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:              # ← job = efeito de 1ª camada
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm ci
+      - run: npm test
+```
+
+The `build` method only exists because `on: push` triggered it.
+
+The job name, its dependencies (`needs:`), and conditions (`if:`) define which effects will be executed and in what order.
+
+- Micro level: steps: with run: and uses:
+
+Within each job, the steps are the concrete effects — the actual operations performed.
+
+| Field | Meaning as an Effect |
+|---|---|
+| `run:` | Executes a shell command (direct effect, e.g., `npm test`) |
+| `uses:` | Invokes a reusable Action (delegated effect, e.g., `actions/checkout@v4`) |
+| `with:` | Input parameters of the effect |
+| `env:` | Environment variables that condition the effect |
+| `if:` | Condition that decides **if** the effect will be executed |
+| `needs:` | Dependency that defines **when** the effect will be executed |
+
+- Output Effects:
+
+The effect is not just about "executing"—it's also about producing a result. The outputs fields (in the job or step) declare the data that the effect generates for later use.
+
+```yaml
+jobs:
+  build:
+    outputs:
+      version: ${{ steps.meta.outputs.version }}   # efeito → saída declarada
+    steps:
+      - id: meta
+        run: echo "version=1.0.0" >> $GITHUB_OUTPUT
+```
+
+- How to Identify the Effect in Practice (Step-by-Step)
+
+Locate the `on`: → confirm which event triggers it.
+
+Go down to `jobs`: → each job is a first-layer effect.
+
+For each job, read `needs` and `if`: → this defines the order and conditions of the effects.
+
+Within the job, expand `steps`: → each `run` or `uses` is a concrete effect.
+
+Check `outputs` and `with`: → identify the effect's inputs and outputs.
+
+Pay attention to `strategy` / `matrix`: → the effect can be multiplied into several variants (see topic 1.4).
+
 ### 1.1.2 Checking Effects from Logs and Execution History
 
 

@@ -106,18 +106,12 @@ jobs:
 ```
 
 - How to Identify the Effect in Practice (Step-by-Step)
-
-Locate the `on`: → confirm which event triggers it.
-
-Go down to `jobs`: → each job is a first-layer effect.
-
-For each job, read `needs` and `if`: → this defines the order and conditions of the effects.
-
-Within the job, expand `steps`: → each `run` or `uses` is a concrete effect.
-
-Check `outputs` and `with`: → identify the effect's inputs and outputs.
-
-Pay attention to `strategy` / `matrix`: → the effect can be multiplied into several variants (see topic 1.4).
+   - Locate the `on`: → confirm which event triggers it.
+   - Go down to `jobs`: → each job is a first-layer effect.
+   - For each job, read `needs` and `if`: → this defines the order and conditions of the effects.
+   - Within the job, expand `steps`: → each `run` or `uses` is a concrete effect.
+   - Check `outputs` and `with`: → identify the effect's inputs and outputs.
+   - Pay attention to `strategy` / `matrix`: → the effect can be multiplied into several variants (see topic 1.4).
 
 ### 1.1.2 Checking Effects from Logs and Execution History
 

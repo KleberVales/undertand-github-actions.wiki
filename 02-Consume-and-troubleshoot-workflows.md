@@ -113,7 +113,7 @@ jobs:
    - Check `outputs` and `with`: → identify the effect's inputs and outputs.
    - Pay attention to `strategy` / `matrix`: → the effect can be multiplied into several variants (see topic 1.4).
 
-### 1.1.2 Checking Effects from Logs and Execution History
+### 1.1.2 Triggers and effects from Log Record
 
 
 ## 1.3 Expand and interpret YAML anchors, aliases, and merged mappings when analyzing workflow configuration.

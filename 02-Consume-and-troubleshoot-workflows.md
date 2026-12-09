@@ -234,6 +234,76 @@ If build fails, deploy is normally skipped because it depends on build.
 
 <img width="960" height="132" alt="Screenshot from 2026-12-09 14-42-31" src="https://github.com/user-attachments/assets/f478da69-00bf-4345-b878-e4b8c567be6b" />
 
+### 1.2.5 Reading and interpreting logs
+
+Logs are the primary source of information when troubleshooting a failed workflow.
+
+GitHub provides logs at the job and step levels.
+
+#### Job logs
+
+Job logs contain information about the entire job execution, including:
+- Runner initialization.
+- Environment setup.
+- Step execution.
+- Action execution.
+- Job completion and cleanup.
+
+GitHub also adds two important system steps:
+
+System step | Purpose
+-- | --
+Set up job | Initializes the runner and prepares the environment.
+Complete job | Performs job completion and cleanup operations.
+
+A failure in Set up job, for example, may indicate a runner or environment problem rather than an application-code problem.
+
+#### Step logs
+
+Each workflow step has its own execution log.
+
+Example:
+
+```text
+Run ./gradlew build
+
+> Task :compileJava
+> Task :processResources
+> Task :compileTestJava
+> Task :test
+
+BUILD FAILED
+
+Execution failed for task ':test'.
+There were failing tests.
+
+Error: Process completed with exit code 1.
+```
+
+How to interpret this:
+1. The Gradle command started successfully.
+2. Java compilation completed.
+3. Tests were executed.
+4. At least one test failed.
+5. Gradle returned exit code 1.
+6. GitHub marked the step and job as failed.
+
+Important: The final error message is not always the root cause. Read upward in the log to find the first meaningful error.
+
+#### Important log indicators
+
+Log message | Possible meaning
+-- | --
+Error: | An error occurred.
+Warning: | Potential problem, not necessarily fatal.
+Process completed with exit code 1 | Command returned a failure code.
+Permission denied | Insufficient permissions.
+command not found | Missing executable or incorrect PATH.
+Resource not accessible by integration | Often insufficient token permissions.
+Connection timed out | Network or connectivity issue.
+No such file or directory | Incorrect path or missing file.
+Error: Unable to resolve action | Action reference or dependency issue.
+
 
 ## 1.3 Expand and interpret YAML anchors, aliases, and merge mappings when analyzing workflow configuration.
 

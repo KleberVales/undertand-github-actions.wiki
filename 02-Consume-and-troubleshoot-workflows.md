@@ -926,7 +926,162 @@ jobs:
 
 ### 1.4.1 Overview
 
-<p align="justify">This topic teaches you to predict exactly how a strategy.matrix block expands into concrete job runs, map a failing job name back to its specific axis values, determine whether a failure is variant-specific or systemic, and rerun only the matrix legs that matter. The core skill is treating each matrix combination as an independent job with its own identity, not as a monolithic "matrix job."</p>
+<p align="justify">The "job name" in the matrix is the key to locating specific variants. GitHub typically appends matrix variable values in parentheses (e.g., build (ubuntu-latest, 14)) after the job name for identification. When a failure occurs, you can leverage this naming convention to quickly locate the problematic dimension, and either rerun individually via the UI or use the API/CLI for precise retry, but be aware of the limitation that "rerunning a single job creates a new attempt, preventing batch operations on other failed jobs from the old attempt.</p>
 
-### 1.4.2 Understanding matrix strategies
+### 1.4.2 Understand matrix expansion in workflow runs
+
+Consider this workflow:
+
+```yaml
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        java: [17, 21]
+
+    steps:
+      - run: echo "Testing ${{ matrix.os }} with Java ${{ matrix.java }}"
+```
+
+GitHub Actions generates four jobs.
+
+In the Actions tab, you might see:
+
+<img width="950" height="300" alt="Screenshot from 2026-12-09 17-04-11" src="https://github.com/user-attachments/assets/09bb0295-6d4d-4868-9cf8-6fb361117a88" />
+
+The job names contain the matrix values.
+
+You should be able to identify:
+- Which operating system was used.
+- Which Java version was used.
+- Which particular combination failed.
+- Whether the failure affects one or multiple configurations.
  
+
+### 2.4.3 Correlate job names with matrix axes
+
+Matrix job names help identify the configuration responsible for a failure.
+
+Example:
+
+`test (ubuntu-latest, 21)`
+
+This identifies:
+
+Component | Value
+-- | --
+Job name | test
+OS axis | ubuntu-latest
+Java axis | 21
+
+### 2.4.4 Analyze failures across matrix variants
+
+Suppose you have the following results:
+
+Matrix combination | Result
+-- | --
+Ubuntu + Java 17 | Success
+Ubuntu + Java 21 | Failure
+Windows + Java 17 | Success
+Windows + Java 21 | Failure
+
+Notice that both Java 21 combinations fail.
+
+This suggests a possible Java 21-related problem rather than an Ubuntu-specific or Windows-specific problem.
+
+Another example:
+
+Matrix combination | Result
+-- | --
+Ubuntu + Java 17 | Success
+Ubuntu + Java 21 | Success
+Windows + Java 17 | Failure
+Windows + Java 21 | Failure
+
+This suggests a possible Windows-specific issue.
+
+These are troubleshooting hypotheses, not definitive conclusions. Always inspect the logs.
+
+### 2.4.5 Troubleshoot matrix failures using logs
+
+When a matrix job fails:
+1. Open the repository's Actions tab.
+2. Select the workflow run.
+3. Expand the matrix job list.
+4. Identify the failed matrix variation.
+5. Open the failed job.
+6. Inspect the failed step and its logs.
+7. Compare the logs with successful matrix variations.
+
+For example:
+
+```text
+Run ./gradlew test
+
+> Task :test FAILED
+
+Unsupported class file major version
+```
+
+If this failure happens only on a particular Java version, investigate Java compatibility, Gradle compatibility, and project configuration.
+
+Important: The matrix identifies the execution environment; the logs help identify the actual failure.
+
+### 2.4.6 Selectively rerun individual matrix jobs
+
+GitHub Actions supports rerunning failed jobs and, when available, individual jobs from a workflow run.
+
+For example, suppose your matrix contains:
+- Ubuntu + Java 17 — success.
+- Ubuntu + Java 21 — failure.
+- Windows + Java 17 — success.
+- Windows + Java 21 — success.
+
+You can rerun only the failed Ubuntu + Java 21 job instead of executing the entire workflow again.
+
+<img width="959" height="519" alt="Screenshot from 2026-12-09 17-09-40" src="https://github.com/user-attachments/assets/c987fba2-e0cf-45bf-aa3b-5ecf125454d7" />
+
+Typical procedure:
+1. Open Actions.
+2. Select the workflow run.
+3. Locate the failed matrix job.
+4. Open the rerun options.
+5. Select the individual job rerun option, if available.
+
+Depending on the interface and run status, GitHub offers options such as:
+- Re-run all jobs: Runs all jobs again.
+- Re-run failed jobs: Runs failed jobs again.
+- Re-run specific jobs: Allows selecting individual jobs.
+
+The exact options depend on the run and the GitHub interface.
+
+Important: A rerun uses the original workflow run's commit SHA and associated workflow configuration, rather than creating a new workflow run from the latest commit.
+
+### 2.4.7 Understand the relationship between fail-fast and reruns
+
+Consider:
+
+```yaml
+strategy:
+  fail-fast: true
+  matrix:
+    java: [17, 21, 25]
+```
+
+Suppose Java 21 fails.
+
+With `fail-fast: true`:
+- GitHub may cancel unfinished matrix jobs.
+- Already completed jobs remain completed.
+- Cancelled jobs are not necessarily failures.
+
+With:
+```yaml
+strategy:
+  fail-fast: false
+```
+
+

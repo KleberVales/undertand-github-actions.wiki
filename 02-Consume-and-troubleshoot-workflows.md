@@ -117,7 +117,44 @@ jobs:
 
 <p align="justify">This study topic covers how to diagnose GitHub Actions failures by systematically reading logs and reconstructing what happened across run attempts and historical runs. The core skill is distinguishing a real, reproducible failure from a transient infrastructure issue or flake, and knowing when a failure is actually an access/configuration problem rather than a code problem.</p>
 
+### 1.2.2 Understanding workflow runs
 
+A workflow run is an instance of a workflow execution triggered by an event.
+
+For example, consider this workflow:
+
+```yaml
+name: Java CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build
+        run: ./gradlew build
+```
+
+When a developer pushes code to main, GitHub Actions creates a new workflow run.
+
+The execution hierarchy is:
+
+<img width="950" height="394" alt="Screenshot from 2026-12-09 11-49-18" src="https://github.com/user-attachments/assets/b512be1a-e3e2-405f-aedb-acf82bcd5d8e" />
+
+Important: A workflow run can contain multiple jobs, and each job can contain multiple steps. Logs are available at different levels of execution.
 
 
 ## 1.3 Expand and interpret YAML anchors, aliases, and merge mappings when analyzing workflow configuration.

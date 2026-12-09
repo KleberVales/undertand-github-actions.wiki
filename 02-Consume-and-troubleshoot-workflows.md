@@ -1,9 +1,9 @@
-# 1. Interpreting workflow behavior and outcomes
+# 1. Interpret workflow behavior and results
 
-## 1.1 Identify triggers and effects in workflows from configuration and log records.
-## 1.2 Diagnose failed workflow executions using logs and execution history.
-## 1.3 Expand and interpret YAML anchors, aliases, and merged mappings when analyzing workflow configuration.
-## 1.4 Interpret matrix expansions, correlate job names to matrix axes, analyze failures across variants, and selectively re-execute individual matrix jobs.
+## 1.1 Identify workflow triggers and their effects from workflow configuration and logs.
+## 1.2 Troubleshoot failed workflow runs using logs and run history.
+## 1.3 Expand and interpret YAML anchors, aliases, and merge mappings when analyzing workflow configuration.
+## 1.4 Interpret matrix expansions, correlate job names with matrix axes, analyze failures across matrix variants, and selectively rerun individual matrix jobs.
 
 # 2. Accessing workflow artifacts and logs
 
@@ -28,9 +28,9 @@
 
 ---
 
-# 1. Interpreting workflow behavior and outcomes
+# 1. Interpret workflow behavior and results
 
-## 1.1 Identify triggers and effects in workflows from configuration and log records.
+## 1.1 Identify workflow triggers and their effects from workflow configuration and logs.
 
 ### 1.1.1 Identifying Triggers and effects from the Configuration
 

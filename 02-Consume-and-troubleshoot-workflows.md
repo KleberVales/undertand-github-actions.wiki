@@ -490,28 +490,7 @@ jobs:
       - run: ./gradlew test
 ```
 
-**How the merge works**
-
-**Anchor:&#x20;**`&defaults`
-
-- `runs-on: ubuntu-latest`
-- `timeout-minutes: 10`
-
-**build**
-
-Inherited
-
-Ubuntu latest
-
-10 minutes
-
-**test**
-
-Override
-
-Ubuntu latest
-
-20 minutes
+<img width="956" height="363" alt="Screenshot from 2026-12-09 15-06-33" src="https://github.com/user-attachments/assets/adb8cd84-d4cd-49a8-9140-465af0f522f5" />
 
 ### **5.2 Understanding override precedence**
 

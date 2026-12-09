@@ -32,8 +32,6 @@
 
 ## 1.1 Identify workflow triggers and their effects from workflow configuration and logs.
 
-### 1.1.1 Identifying Triggers and effects from the Configuration
-
 **Triggers**
 
 In the workflow configuration, triggers are defined by the `on` field. By analyzing this field, you can determine which events can trigger execution.
@@ -114,6 +112,13 @@ jobs:
    - Pay attention to `strategy` / `matrix`: → the effect can be multiplied into several variants (see topic 1.4).
 
 ## 1.2 Troubleshoot failed workflow runs using logs and run history.
+
+### 1.2.1 Overview
+
+<p align="justify">This study topic covers how to diagnose GitHub Actions failures by systematically reading logs and reconstructing what happened across run attempts and historical runs. The core skill is distinguishing a real, reproducible failure from a transient infrastructure issue or flake, and knowing when a failure is actually an access/configuration problem rather than a code problem.</p>
+
+
+
 
 ## 1.3 Expand and interpret YAML anchors, aliases, and merge mappings when analyzing workflow configuration.
 

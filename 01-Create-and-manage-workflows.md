@@ -1767,369 +1767,162 @@ jobs:
 
 ## 2.5 Use strategy and matrix to Generate Job Variations
 
-Use `strategy` and `matrix` to generate job variations (operating system, language/runtime versions); apply `include`/`exclude`; control `fail-fast` and `max-parallel`; optimize matrix size for cost and performance; consider runner image changes (Ubuntu 20.04 deprecation, migration of `windows-latest` to Windows Server 2025)
+### 2.5.1 What are strategy and matrix?
 
+GitHub Actions uses strategy and matrix to execute the same job multiple times with different configurations.
 
-### A. Overview
+This is particularly useful when you need to test an application against:
+- Multiple operating systems (Ubuntu, Windows, macOS).
+- Different programming language versions (Java 17, Java 21, Java 25).
+- Different runtime versions (Node.js 20, 22, 24).
+- Multiple combinations of configurations.
 
-`strategy.matrix` creates **multiple job runs from one job definition**. Each combination of matrix values becomes its own job on its own runner.
+Without a matrix: You would need to manually create separate jobs for each configuration.
 
-```yaml
-jobs:
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        node: [18, 20, 22]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-      - run: npm ci && npm test
-```
+With a matrix: GitHub Actions automatically generates job variations from a single job definition.
 
-This produces **2 × 3 = 6 jobs** (the Cartesian product of all variables).
+### 2.5.2 Basic matrix configuration
 
-| Key | Purpose |
-|---|---|
-| `strategy.matrix` | Defines the variables and their values |
-| `strategy.matrix.include` | Adds extra combinations or extra keys |
-| `strategy.matrix.exclude` | Removes specific combinations |
-| `strategy.fail-fast` | Cancel the other matrix jobs when one fails (default `true`) |
-| `strategy.max-parallel` | Cap on concurrently running matrix jobs |
-
-**Limits**
-
-- A matrix can generate at most **256 jobs per workflow run**.
-- Matrix jobs are independent jobs and follow the same runner concurrency limits as any other job.
-- The `matrix` context is available in `runs-on`, `name`, `if`, `env`, `steps`, `container`, `services`, `timeout-minutes` and `continue-on-error`. It is not available in `strategy.matrix` itself.
-
-### B. The `matrix` and `strategy` contexts
-
-| Context | Property | Meaning |
-|---|---|---|
-| `matrix` | `matrix.<key>` | Value of that variable in the current job |
-| `strategy` | `strategy.fail-fast` | Whether fail-fast is on |
-| `strategy` | `strategy.job-index` | Zero-based index of this matrix job |
-| `strategy` | `strategy.job-total` | Total number of matrix jobs |
-| `strategy` | `strategy.max-parallel` | Configured parallel limit |
-
-Matrix jobs are named automatically as `jobname (value1, value2, ...)`, for example `test (ubuntu-latest, 20)`. Override with `name: Test on ${{ matrix.os }} / Node ${{ matrix.node }}`.
-
-### C. Variations: OS and language/runtime versions
-
-#### Operating system
+Example: Test a Java application using different Java versions.
 
 ```yaml
-strategy:
-  matrix:
-    os: [ubuntu-latest, windows-latest, macos-latest]
-runs-on: ${{ matrix.os }}
-```
 
-#### Runtime versions
-
-```yaml
-strategy:
-  matrix:
-    python: ["3.10", "3.11", "3.12", "3.13"]
-steps:
-  - uses: actions/setup-python@v5
-    with:
-      python-version: ${{ matrix.python }}
-```
-
-**Quote versions that look like numbers.** In YAML, `3.10` is parsed as the float `3.1`, so write `"3.10"`.
-
-#### Non-scalar values (objects)
-
-```yaml
-strategy:
-  matrix:
-    target:
-      - {name: linux,   os: ubuntu-latest,  arch: x64}
-      - {name: windows, os: windows-latest, arch: x64}
-      - {name: mac,     os: macos-latest,   arch: arm64}
-runs-on: ${{ matrix.target.os }}
-```
-
-#### Dynamic matrix from JSON
-
-```yaml
-strategy:
-  matrix:
-    version: ${{ fromJSON(needs.discover.outputs.versions) }}
-```
-
-### D. `include`
-
-`include` has two uses.
-
-#### Add a new combination
-
-```yaml
-strategy:
-  matrix:
-    os: [ubuntu-latest]
-    node: [18, 20]
-    include:
-      - os: windows-latest      # new combo that doesn't exist in the product
-        node: 22
-```
-
-Result: 3 jobs (ubuntu/18, ubuntu/20, windows/22).
-
-#### Add extra keys to existing combinations
-
-```yaml
-strategy:
-  matrix:
-    os: [ubuntu-latest, windows-latest]
-    node: [18, 20]
-    include:
-      - os: ubuntu-latest
-        node: 20
-        experimental: true      # added to the matching combination
-      - os: windows-latest
-        npm_cmd: npm.cmd        # added to ALL windows combos
-```
-
-#### Rules for `include`
-
-| Rule | Detail |
-|---|---|
-| Processed **after** `exclude` | An include can re-add something that was excluded |
-| Matching | An include entry is merged into every original combination for which **all of its original-matrix keys match** |
-| No overwriting | An include **cannot overwrite** a value that came from the original matrix. If it would, it becomes a **new** combination instead |
-| New keys | Added keys may be overwritten by later includes |
-| No match | If nothing matches, a **new job** is created |
-
-```yaml
-matrix:
-  fruit: [apple, pear]
-  animal: [cat, dog]
-  include:
-    - color: green                       # no original keys: added to ALL 4 jobs
-    - color: pink
-      animal: cat                        # added to apple/cat and pear/cat
-    - fruit: apple
-      shape: circle                      # added to apple/cat and apple/dog
-    - fruit: banana                      # no match: NEW job (banana only)
-    - fruit: banana
-      animal: cat                        # no match: NEW job (banana/cat)
-```
-
-Note on the `color` entries: the second `color: pink` include overwrites the first `color: green` on the cat jobs, because `color` is an added key, not an original one.
-
-### E. `exclude`
-
-Removes combinations from the generated product. A partial entry excludes **every** combination that matches it.
-
-```yaml
-strategy:
-  matrix:
-    os: [ubuntu-latest, windows-latest, macos-latest]
-    node: [18, 20, 22]
-    exclude:
-      - os: macos-latest          # removes ALL macOS jobs with node 18
-        node: 18
-      - os: windows-latest
-        node: 22
-```
-
-Result: 9 − 2 = 7 jobs.
-
-**Rules for `exclude`**
-
-- Processed **before** `include`.
-- Can only match **original matrix values**, not keys added by `include`.
-- A partial match is enough. `exclude: [{os: macos-latest}]` removes every macOS job.
-- Excluding something that doesn't exist is **not** an error.
-
-### F. `fail-fast`
-
-```yaml
-strategy:
-  fail-fast: false
-  matrix:
-    os: [ubuntu-latest, windows-latest]
-    node: [18, 20]
-```
-
-| Value | Behavior |
-|---|---|
-| `true` (**default**) | The first failing matrix job **cancels** all in-progress and queued jobs of that matrix |
-| `false` | Every matrix job runs to completion regardless of others |
-
-Notes:
-
-- `fail-fast` applies to the **single matrix** of that job only.
-- It can be an expression: `fail-fast: ${{ github.event_name == 'pull_request' }}`.
-- Use `false` when you want the complete compatibility report across all combinations. Use `true` to save minutes when any failure blocks merging anyway.
-
-#### `continue-on-error` with an experimental leg
-
-```yaml
-strategy:
-  fail-fast: true
-  matrix:
-    node: [20, 22]
-    experimental: [false]
-    include:
-      - node: 24
-        experimental: true
-continue-on-error: ${{ matrix.experimental }}
-```
-
-A failing experimental job doesn't fail the workflow or trigger `fail-fast` cancellation of the others.
-
-### G. `max-parallel`
-
-```yaml
-strategy:
-  max-parallel: 2
-  matrix:
-    env: [dev, staging, prod]
-```
-
-- Limits how many matrix jobs run **at the same time**.
-- Default: as many as the runner pool and your plan's concurrency limits allow.
-- Useful to avoid overwhelming a shared resource (a test database, a rate-limited API, a deployment target) or to control cost spikes.
-- `max-parallel: 1` runs matrix jobs sequentially.
-
-### H. Optimizing matrix size for cost and performance
-
-#### Cost basics
-
-| Runner | Minute multiplier (private repos) |
-|---|---|
-| Linux (x64) | 1× |
-| Windows | 2× |
-| macOS | 10× |
-
-Standard GitHub-hosted runners are **free for public repositories**. Larger runners are billed separately per minute. Check current pricing before sizing a matrix.
-
-#### Strategies
-
-| Technique | How |
-|---|---|
-| **Test the full matrix only where it matters** | Run Linux across all versions. Run Windows and macOS on only the oldest and newest |
-| **Use `exclude`** | Drop low-value combinations |
-| **Use `include` instead of a full product** | List only the exact combos you need |
-| **Gate the expensive legs** | `if: github.event_name == 'push'` or on `main` only |
-| **Fail fast on PRs** | `fail-fast: true` stops wasted minutes |
-| **Cache dependencies** | `actions/setup-*` with `cache:`, or `actions/cache` |
-| **Set `timeout-minutes`** | Prevent hung matrix legs from burning 360 minutes |
-| **Use `concurrency` with `cancel-in-progress`** | Cancel stale runs for superseded commits |
-| **Use `paths` filters** | Skip the matrix when irrelevant files changed |
-| **Split smoke from full** | A fast single-config job first, then the wide matrix via `needs` |
-| **Limit `max-parallel`** | Control shared-resource contention |
-
-#### Lean example: wide on Linux, narrow elsewhere
-
-```yaml
-strategy:
-  fail-fast: true
-  matrix:
-    os: [ubuntu-latest]
-    node: [18, 20, 22]
-    include:
-      - os: windows-latest
-        node: 22               # one Windows leg
-      - os: macos-latest
-        node: 22               # one macOS leg
-```
-
-Total: 5 jobs, instead of 9 with a full product.
-
-#### Conditional step per leg
-
-```yaml
-- name: Run slow e2e only on one leg
-  if: matrix.os == 'ubuntu-latest' && matrix.node == 22
-  run: npm run test:e2e
-```
-
-### Runner image changes to consider
-
-Runner labels such as `*-latest` **move over time**, and old images are **retired**, which can break matrices.
-
-| Change | What to know |
-|---|---|
-| **Ubuntu 20.04 (`ubuntu-20.04`) retired** | GitHub deprecated it and finished removal in **April 2025**, with scheduled brownouts first (jobs fail during those windows). Any matrix entry still using `ubuntu-20.04` **fails or never gets a runner**. Move to `ubuntu-22.04` or `ubuntu-24.04` |
-| **`ubuntu-latest`** | Now points to **Ubuntu 24.04** |
-| **`windows-latest` → Windows Server 2025** | Migrated from Windows Server 2022 starting **September 2025**. `windows-2019` was retired in mid-2025 |
-| **`macos-latest`** | Points to a recent Apple-silicon (arm64) image. Older Intel images such as `macos-13` have been retired. Use a specific label if you need a particular version or architecture |
-
-**Practical guidance**
-
-- **`*-latest` is convenient but unpinned.** The OS version, preinstalled tool versions, and default shells can change under you. For stable builds, pin explicitly, for example `ubuntu-24.04`, `windows-2025`, `macos-15`.
-- **Test both during migrations.** Add both the old and new image to the matrix while verifying:
-  ```yaml
-  matrix:
-    os: [windows-2022, windows-2025]
-  ```
-- **Preinstalled software changes.** Newer images update default toolchain versions (compilers, SDKs, Visual Studio, Python, Node). Pin toolchains with `actions/setup-*`.
-- **Architecture matters.** Use `ubuntu-24.04-arm` or `windows-11-arm` for Arm builds, and check that your dependencies support it.
-- **Check the source of truth.** The `actions/runner-images` repository publishes the image lists, announcements and deprecation notices. Verify the current labels there, since images are added and retired regularly.
-- **Audit workflows.** Search for hard-coded retired labels, and watch for deprecation warnings in the run annotations.
-
-### Complete example
-
-```yaml
-name: CI Matrix
+name: Java CI
 
 on:
   push:
     branches: [main]
-  pull_request:
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   test:
-    name: Node ${{ matrix.node }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    continue-on-error: ${{ matrix.experimental }}
+    runs-on: ubuntu-latest
 
     strategy:
-      fail-fast: false
-      max-parallel: 4
       matrix:
-        os: [ubuntu-24.04, windows-2025]
-        node: [18, 20, 22]
-        experimental: [false]
-        exclude:
-          - os: windows-2025
-            node: 18                  # skip old Node on Windows
-        include:
-          - os: ubuntu-24.04
-            node: 24
-            experimental: true        # new combo, allowed to fail
-          - os: macos-15
-            node: 22
-            experimental: false       # single macOS leg
+        java: [17, 21, 25]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: ${{ matrix.java }}
+
+      - name: Run tests
+        run: ./gradlew test
+
+``` 
+
+**What happens?**
+
+GitHub Actions generates three executions of the test job:
+
+<img width="950" height="499" alt="Screenshot from 2026-12-09 16-42-42" src="https://github.com/user-attachments/assets/33e586fd-5e1b-427d-b3d6-12f2d211160a" />
+
+The expression ${{ matrix.java }} accesses the current matrix value.
+
+### 2.5.3 Multiple matrix dimensions
+
+You can define multiple axes in a matrix.
+
+Example: Test an application across different operating systems and Java versions.
+
+```yaml
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        java: [17, 21]
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-java@v4
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
+          distribution: microsoft
+          java-version: ${{ matrix.java }}
 
-      - run: npm ci
-      - run: npm test
-
-      - name: E2E (one leg only)
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 22
-        run: npm run test:e2e
+      - run: ./gradlew test
 ```
+
+GitHub Actions generates the Cartesian product of the matrix dimensions.
+
+Operating system | Java version
+-- | --
+Ubuntu | 17
+Ubuntu | 21
+Windows | 17
+Windows | 21
+
+**Calculation:**
+
+<img width="386" height="73" alt="Screenshot from 2026-12-09 16-45-39" src="https://github.com/user-attachments/assets/a5acab3f-4f7f-4851-a2b9-502d95b5aa8f" />
+
+With three dimensions, the total number of combinations is the product of the number of values in each dimension.
+
+### 2.5.4 include: Add specific combinations
+
+The include keyword allows you to add additional configurations to a matrix.
+
+```yaml
+strategy:
+  matrix:
+    os: [ubuntu-latest, windows-latest]
+    java: [17, 21]
+    include:
+      - os: ubuntu-latest
+        java: 25
+```
+
+This adds an Ubuntu + Java 25 combination.
+
+The matrix now has five combinations.
+
+Important: include can also add additional properties to existing combinations when they can be merged without overwriting conflicting matrix values.
+
+Example:
+
+```yaml
+strategy:
+  matrix:
+    java: [17, 21]
+    include:
+      - java: 21
+        experimental: true
+``` 
+
+You can access the additional property through:
+
+```yaml
+${{ matrix.experimental }}
+```
+
+### 2.5.5 exclude: Remove specific combinations
+
+The exclude keyword removes combinations from the generated matrix.
+
+```yaml
+strategy:
+  matrix:
+    os: [ubuntu-latest, windows-latest]
+    java: [17, 21]
+
+    exclude:
+      - os: windows-latest
+        java: 17
+``` 
+
+### 2.5.6 Control matrix execution
+
+Two important strategy properties are fail-fast and max-parallel.
+
+`fail-fast`
 
 ## 2.6 Implement YAML Anchors and Aliases (`&`, `*`, `<<`)
 

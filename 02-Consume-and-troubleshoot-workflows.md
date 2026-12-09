@@ -928,3 +928,5 @@ jobs:
 
 <p align="justify">This topic teaches you to predict exactly how a strategy.matrix block expands into concrete job runs, map a failing job name back to its specific axis values, determine whether a failure is variant-specific or systemic, and rerun only the matrix legs that matter. The core skill is treating each matrix combination as an independent job with its own identity, not as a monolithic "matrix job."</p>
 
+### 1.4.2 Understanding matrix strategies
+ 

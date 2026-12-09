@@ -307,5 +307,653 @@ Error: Unable to resolve action | Action reference or dependency issue.
 
 ## 1.3 Expand and interpret YAML anchors, aliases, and merge mappings when analyzing workflow configuration.
 
+### 1.3.1 Overview
+
+GitHub Actions workflows that use YAML anchors and aliases, mentally expand them into their equivalent repeated configuration, and correctly determine what the workflow will actually do. The critical constraint for GitHub Actions is that merge keys (<<) are not supported, which fundamentally changes what you can and cannot infer from anchored configuration.
+
+### **1.3.2 Understanding YAML reuse mechanisms**
+
+YAML supports mechanisms that allow you to reuse configuration without duplicating the same content.
+
+The three important concepts are:
+
+| Concept   | Symbol | Purpose                                   |
+| --------- | ------ | ----------------------------------------- |
+| Anchor    | `&`    | Defines a reusable YAML node.             |
+| Alias     | `*`    | References an existing anchor.            |
+| Merge key | `<<`   | Merges mappings from an anchored mapping. |
+
+These mechanisms are useful in GitHub Actions because workflow files often contain repeated configurations.
+
+For example, several jobs may use:
+
+- The same runner.
+- The same Java version.
+- The same environment variables.
+- The same default shell.
+- The same build configuration.
+
+Instead of repeating these values, YAML allows you to define reusable configuration blocks.
+
+### **1.3.3 YAML anchors (**`&`**)**
+
+An **anchor** defines a reusable YAML node.
+
+The `&` character declares an anchor followed by its name.
+
+Example:
+
+```
+defaults: &common_defaults
+  run:
+    shell: bash
+    working-directory: ./app
+```
+
+Explanation:
+
+- `defaults` is a YAML mapping key.
+- `&common_defaults` defines an anchor.
+- `common_defaults` is the anchor name.
+- The following mapping contains the reusable configuration.
+
+The anchor does not execute anything. It simply identifies a YAML node that can be referenced elsewhere.
+
+#### **Another example**
+
+```
+java_setup: &java_setup
+  distribution: temurin
+  java-version: '21'
+  cache: gradle
+```
+
+Here, `&java_setup` identifies a reusable mapping containing Java configuration.
+
+**Anchor structure**
+
+&#x20;&java_setup&#x20;
+
+Defines the reusable mapping
+
+```
+distribution: temurin
+java-version: '21'
+cache: gradle
+```
+
+The anchor identifies the entire mapping node.
+
+**Exam tip:** An anchor is a definition, not a reference. The alias is what references the anchor.
+
+## **4. YAML aliases (**`*`**)**
+
+An **alias** references a previously defined anchor.
+
+It uses the `*` character followed by the anchor name.
+
+Example:
+
+```
+defaults: &common_defaults
+  run:
+    shell: bash
+    working-directory: ./app
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults: *common_defaults
+
+  test:
+    runs-on: ubuntu-latest
+    defaults: *common_defaults
+```
+
+Here:
+
+- `&common_defaults` defines the reusable configuration.
+- `*common_defaults` references that configuration.
+- Both jobs reuse the same defaults mapping.
+
+Conceptually, the configuration is equivalent to:
+
+```
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./app
+
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./app
+```
+
+This is important when reading workflow files: you must mentally expand aliases to understand the effective configuration.
+
+### **Anchor vs. alias**
+
+| Anchor                   | Alias                       |
+| ------------------------ | --------------------------- |
+| Defines reusable content | References reusable content |
+| Uses `&`                 | Uses `*`                    |
+| Example: `&common`       | Example: `*common`          |
+
+## **5. YAML merge mappings (**`<<`**)**
+
+A **merge mapping** allows you to combine the contents of one or more mappings into another mapping.
+
+It uses the special key:
+
+```
+<<: *anchor_name
+```
+
+This means: merge the key-value pairs from the referenced anchor into the current mapping.
+
+### **5.1 Basic merge example**
+
+```
+defaults: &defaults
+  runs-on: ubuntu-latest
+  timeout-minutes: 10
+
+jobs:
+  build:
+    <<: *defaults
+    steps:
+      - run: ./gradlew build
+
+  test:
+    <<: *defaults
+    timeout-minutes: 20
+    steps:
+      - run: ./gradlew test
+```
+
+Let's expand this configuration.
+
+**Original configuration:**
+
+- `defaults` defines `runs-on` and `timeout-minutes`.
+- `build` merges the `defaults` mapping.
+- `test` also merges the `defaults` mapping but overrides `timeout-minutes`.
+
+**Effective configuration after expansion:**
+
+```
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: ./gradlew build
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - run: ./gradlew test
+```
+
+**How the merge works**
+
+**Anchor:&#x20;**`&defaults`
+
+- `runs-on: ubuntu-latest`
+- `timeout-minutes: 10`
+
+**build**
+
+Inherited
+
+Ubuntu latest
+
+10 minutes
+
+**test**
+
+Override
+
+Ubuntu latest
+
+20 minutes
+
+### **5.2 Understanding override precedence**
+
+One of the most important concepts is understanding what happens when the merged mapping contains a key that is also explicitly defined in the receiving mapping.
+
+Example:
+
+```
+common: &common
+  runs-on: ubuntu-latest
+  timeout-minutes: 10
+  continue-on-error: false
+
+jobs:
+  build:
+    <<: *common
+    timeout-minutes: 30
+    continue-on-error: true
+```
+
+Effective configuration:
+
+```
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+```
+
+**Rule:** Explicit values in the receiving mapping take precedence over values inherited through the merge.
+
+| Property            | Inherited value | Explicit value | Final value     |
+| ------------------- | --------------- | -------------- | --------------- |
+| `runs-on`           | `ubuntu-latest` | Not defined    | `ubuntu-latest` |
+| `timeout-minutes`   | `10`            | `30`           | `30`            |
+| `continue-on-error` | `false`         | `true`         | `true`          |
+
+This is particularly important when analyzing workflows that reuse common configurations but customize individual jobs.
+
+## **6. Merging multiple anchors**
+
+YAML also allows you to merge multiple mappings into one mapping.
+
+Example:
+
+```
+runner: &runner
+  runs-on: ubuntu-latest
+
+java: &java
+  timeout-minutes: 15
+
+jobs:
+  build:
+    <<: [*runner, *java]
+    steps:
+      - run: ./gradlew build
+```
+
+The effective configuration is:
+
+```
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: ./gradlew build
+```
+
+The receiving mapping inherits properties from both anchors.
+
+### **6.1 What happens when multiple anchors contain the same key?**
+
+Consider:
+
+```
+first: &first
+  timeout-minutes: 10
+  runs-on: ubuntu-latest
+
+second: &second
+  timeout-minutes: 20
+  shell: bash
+
+jobs:
+  build:
+    <<: [*first, *second]
+```
+
+Under YAML 1.1 merge-key semantics, the **first mapping in the merge sequence takes precedence** when multiple merged mappings define the same key.
+
+Effective result:
+
+```
+jobs:
+  build:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    shell: bash
+```
+
+Notice:
+
+- `timeout-minutes` comes from `first`.
+- `runs-on` comes from `first`.
+- `shell` comes from `second`.
+
+An explicit value in `build` would override both merged values.
+
+**Important distinction**
+
+There are two precedence rules:
+
+1. Explicit mapping values override merged values.
+2. When multiple mappings are merged, earlier mappings in the merge sequence take precedence over later ones under YAML 1.1 merge-key semantics.
+
+## **7. Applying anchors and aliases to GitHub Actions**
+
+Now let's apply these concepts to a realistic Java/Spring CI workflow.
+
+### **Example: Java CI workflow**
+
+```
+name: Java CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env: &common_env
+  JAVA_VERSION: '21'
+  APP_NAME: smart-sales-store
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env: *common_env
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: ./gradlew build
+
+  test:
+    runs-on: ubuntu-latest
+    env: *common_env
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test
+        run: ./gradlew test
+```
+
+Both jobs reuse the same environment variables.
+
+Conceptually, each job receives:
+
+```
+env:
+  JAVA_VERSION: '21'
+  APP_NAME: smart-sales-store
+```
+
+### **Example using merge mappings**
+
+```
+name: Java CI
+
+on: push
+
+common: &common
+  runs-on: ubuntu-latest
+  timeout-minutes: 15
+
+jobs:
+  build:
+    <<: *common
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./gradlew build
+
+  integration-test:
+    <<: *common
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./gradlew integrationTest
+```
+
+The `build` job inherits a 15-minute timeout, while `integration-test` overrides it to 30 minutes.
+
+**Exam interpretation:** When reading this workflow, you should recognize that the configuration is reused, not duplicated, and be able to determine the final configuration of each job.
+
+## **8. Important GitHub Actions limitation: merge keys are not supported**
+
+Important exam distinction
+
+There is an important difference between standard YAML concepts and what GitHub Actions actually supports.
+
+**GitHub Actions supports YAML anchors and aliases, but does not currently support YAML merge keys (**`<<:`**).**
+
+GitHub introduced anchor and alias support on September 18, 2025. Merge keys were not included in that implementation.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://blog.github.com\&sz=32)
+
+GitHub Changelog+2
+
+
+
+This means the previous merge-mapping examples are useful for understanding general YAML, but they should not be treated as valid GitHub Actions workflow configurations.
+
+### **8.1 Supported: anchors and aliases**
+
+```
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env: &common_env
+      JAVA_VERSION: '21'
+      APP_NAME: smart-sales-store
+    steps:
+      - run: ./gradlew build
+
+  test:
+    runs-on: ubuntu-latest
+    env: *common_env
+    steps:
+      - run: ./gradlew test
+```
+
+This is supported. The `test` job reuses the environment mapping defined by `build`.
+
+### **8.2 Not supported: merge keys**
+
+```
+defaults: &defaults
+  runs-on: ubuntu-latest
+  timeout-minutes: 15
+
+jobs:
+  build:
+    <<: *defaults
+    steps:
+      - run: ./gradlew build
+```
+
+Although `<<:` is a YAML merge-key convention, GitHub Actions does not support it.
+
+Do not confuse these two features:
+
+| Feature            | General YAML                  | GitHub Actions |
+| ------------------ | ----------------------------- | -------------- |
+| Anchors (`&`)      | Supported                     | Supported      |
+| Aliases (`*`)      | Supported                     | Supported      |
+| Merge keys (`<<:`) | YAML 1.1 merge-key convention | Not supported  |
+
+**Exam takeaway:** Recognize merge mappings when analyzing YAML generally, but know that you cannot rely on `<<:` to merge configurations in GitHub Actions.
+
+## **9. Reusing complete job configurations**
+
+Anchors can also reference an entire job, not just environment variables or individual settings.
+
+Example:
+
+```
+name: Java CI
+
+on: push
+
+jobs:
+  test: &base_job
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JAVA_VERSION: '21'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test
+        run: ./gradlew test
+
+  alternative-test: *base_job
+```
+
+Here:
+
+- `&base_job` defines the entire job configuration.
+- `*base_job` reuses the complete configuration.
+- Both jobs have the same runner, timeout, environment and steps.
+
+Conceptually, the second job is expanded as:
+
+```
+  alternative-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JAVA_VERSION: '21'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test
+        run: ./gradlew test
+```
+
+The important distinction is that an alias reuses the referenced YAML node; it is not a mechanism for selectively overriding individual properties.
+
+If you need more flexible customization, consider reusable workflows, composite actions, or separate explicit job definitions.
+
+## **10. Common mistakes when interpreting anchors and aliases**
+
+### **Mistake 1: Confusing anchor and alias**
+
+```
+env: &settings
+  JAVA_VERSION: '21'
+```
+
+This defines an anchor.
+
+```
+env: *settings
+```
+
+This references the anchor.
+
+### **Mistake 2: Referencing an undefined anchor**
+
+```
+jobs:
+  build:
+    env: *settings
+
+  test:
+    env: &settings
+      JAVA_VERSION: '21'
+```
+
+The alias appears before its anchor definition.
+
+YAML aliases must reference an anchor that has already been defined in the document.
+
+### **Mistake 3: Assuming aliases perform deep customization**
+
+```
+base: &base
+  JAVA_VERSION: '21'
+  APP_NAME: store
+
+jobs:
+  build:
+    env: *base
+```
+
+The alias reuses the mapping. It does not automatically merge additional properties into that mapping.
+
+### **Mistake 4: Assuming anchors execute workflow logic**
+
+Anchors and aliases only affect YAML configuration structure.
+
+They do not:
+
+- Execute commands.
+- Create jobs automatically.
+- Trigger workflows.
+- Create dependencies between jobs.
+- Replace GitHub Actions expressions.
+
+### **Mistake 5: Confusing YAML anchors with reusable workflows**
+
+These are different mechanisms:
+
+| YAML anchors                      | Reusable workflows                      |
+| --------------------------------- | --------------------------------------- |
+| Reuse YAML configuration nodes    | Reuse complete workflow processes       |
+| Use `&` and `*`                   | Use `workflow_call`                     |
+| Same workflow YAML file           | Can be defined in another workflow file |
+| No independent workflow execution | Can be called by another workflow       |
+
+Reusable workflow example:
+
+```
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+```
+
+This is a workflow reuse mechanism, not a YAML alias.
+
+## **11. Practical exercise: expand a workflow**
+
+Analyze the following configuration:
+
+```
+name: Spring Boot CI
+
+on: push
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env: &java_env
+      JAVA_VERSION: '21'
+      GRADLE_OPTS: '-Xmx2g'
+      APP_ENV: test
+    steps:
+      - name: Build
+        run: ./gradlew build
+
+  unit-test:
+    runs-on: ubuntu-latest
+    env: *java_env
+    steps:
+      - name: Unit tests
+        run: ./gradlew test
+
+  integration-test:
+    runs-on: ubuntu-latest
+    env: *java_env
+    steps:
+      - name: Integration tests
+        run: ./gradlew integrationTest
+```
+
 ## 1.4 Interpret matrix expansions, correlate job names with matrix axes, analyze failures across matrix variants, and selectively rerun individual matrix jobs.
 

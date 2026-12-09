@@ -113,10 +113,9 @@ jobs:
    - Check `outputs` and `with`: → identify the effect's inputs and outputs.
    - Pay attention to `strategy` / `matrix`: → the effect can be multiplied into several variants (see topic 1.4).
 
-### 1.1.2 Triggers and effects from Log Record
+## 1.2 Troubleshoot failed workflow runs using logs and run history.
 
+## 1.3 Expand and interpret YAML anchors, aliases, and merge mappings when analyzing workflow configuration.
 
-## 1.3 Expand and interpret YAML anchors, aliases, and merged mappings when analyzing workflow configuration.
-
-## 1.4 Interpret matrix expansions, correlate job names to matrix axes, analyze failures across variants, and selectively re-execute individual matrix jobs.
+## 1.4 Interpret matrix expansions, correlate job names with matrix axes, analyze failures across matrix variants, and selectively rerun individual matrix jobs.
 

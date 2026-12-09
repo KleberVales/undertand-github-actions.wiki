@@ -924,3 +924,7 @@ jobs:
 
 ## 1.4 Interpret matrix expansions, correlate job names with matrix axes, analyze failures across matrix variants, and selectively rerun individual matrix jobs.
 
+### 1.4.1 Overview
+
+<p align="justify">This topic teaches you to predict exactly how a strategy.matrix block expands into concrete job runs, map a failing job name back to its specific axis values, determine whether a failure is variant-specific or systemic, and rerun only the matrix legs that matter. The core skill is treating each matrix combination as an independent job with its own identity, not as a monolithic "matrix job."</p>
+

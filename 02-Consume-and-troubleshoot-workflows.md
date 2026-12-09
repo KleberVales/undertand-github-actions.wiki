@@ -370,19 +370,7 @@ java_setup: &java_setup
 
 Here, `&java_setup` identifies a reusable mapping containing Java configuration.
 
-**Anchor structure**
-
-&#x20;&java_setup&#x20;
-
-Defines the reusable mapping
-
-```
-distribution: temurin
-java-version: '21'
-cache: gradle
-```
-
-The anchor identifies the entire mapping node.
+<img width="943" height="355" alt="Screenshot from 2026-12-09 15-05-10" src="https://github.com/user-attachments/assets/00db4563-ea34-45b9-9a54-a05237bc459b" />
 
 **Exam tip:** An anchor is a definition, not a reference. The alias is what references the anchor.
 

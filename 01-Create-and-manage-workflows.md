@@ -1924,6 +1924,89 @@ Two important strategy properties are fail-fast and max-parallel.
 
 `fail-fast`
 
+Controls whether GitHub Actions cancels unfinished matrix jobs when one matrix job fails.
+
+```yaml
+strategy:
+  fail-fast: true
+  matrix:
+    java: [17, 21, 25]
+```
+
+- `true (default)`: GitHub cancels unfinished matrix jobs after a failure.
+- `false`: Other matrix jobs continue running even when one fails.
+
+This is useful when you want to collect results from every configuration.
+
+`max-parallel`
+
+Controls the maximum number of matrix jobs that can run simultaneously.
+
+```yaml
+strategy:
+  max-parallel: 2
+  matrix:
+    java: [17, 21, 25, 26]
+```
+
+Although four jobs are generated, no more than two run concurrently.
+
+Property | Purpose
+-- | --
+fail-fast | Controls cancellation after a failure.
+max-parallel | Limits simultaneous job executions.
+
+### 2.5.7 Dynamic matrix with fromJSON()
+
+A matrix can also be generated dynamically using an expression.
+
+```yaml
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.set.outputs.versions }}
+
+    steps:
+      - id: set
+        run: echo 'versions=["17","21","25"]' >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: prepare
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        java: ${{ fromJSON(needs.prepare.outputs.versions) }}
+
+    steps:
+      - run: echo "Testing Java ${{ matrix.java }}"
+```
+
+Here:
+1. The prepare job generates a JSON array.
+2. The array is exposed through a job output.
+3. The test job depends on prepare using needs.
+4. fromJSON() converts the JSON string into a matrix array.
+5. GitHub Actions generates three job variations.
+
+This is useful when matrix configurations depend on information discovered at runtime.
+
+### 2.5.8 Important matrix concepts
+
+Feature | What you need to understand
+-- | --
+strategy | Defines how a job is executed.
+matrix | Defines job variations.
+Multiple axes | Generate Cartesian product combinations.
+matrix.* | Accesses the current variation's values.
+include | Adds configurations or properties.
+exclude | Removes specific combinations.
+fail-fast | Controls cancellation after failures.
+max-parallel | Limits concurrent matrix jobs.
+fromJSON() | Converts JSON into dynamic matrix configuration.
+
+
 ## 2.6 Implement YAML Anchors and Aliases (`&`, `*`, `<<`)
 
 Implement YAML anchors and aliases (`&`, `*`, and merge `<<`) to reuse repeated mappings/steps within a single workflow file

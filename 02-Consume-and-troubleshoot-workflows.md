@@ -374,7 +374,7 @@ Here, `&java_setup` identifies a reusable mapping containing Java configuration.
 
 **Exam tip:** An anchor is a definition, not a reference. The alias is what references the anchor.
 
-## **4. YAML aliases (**`*`**)**
+### **1.3.4 YAML aliases (**`*`**)**
 
 An **alias** references a previously defined anchor.
 
@@ -425,7 +425,7 @@ jobs:
 
 This is important when reading workflow files: you must mentally expand aliases to understand the effective configuration.
 
-### **Anchor vs. alias**
+#### **Anchor vs. alias**
 
 | Anchor                   | Alias                       |
 | ------------------------ | --------------------------- |
@@ -433,7 +433,7 @@ This is important when reading workflow files: you must mentally expand aliases 
 | Uses `&`                 | Uses `*`                    |
 | Example: `&common`       | Example: `*common`          |
 
-## **5. YAML merge mappings (**`<<`**)**
+### 1.3.5 YAML merge mappings (**`<<`**)
 
 A **merge mapping** allows you to combine the contents of one or more mappings into another mapping.
 
@@ -445,7 +445,7 @@ It uses the special key:
 
 This means: merge the key-value pairs from the referenced anchor into the current mapping.
 
-### **5.1 Basic merge example**
+#### Basic merge example
 
 ```
 defaults: &defaults
@@ -492,7 +492,7 @@ jobs:
 
 <img width="956" height="363" alt="Screenshot from 2026-12-09 15-06-33" src="https://github.com/user-attachments/assets/adb8cd84-d4cd-49a8-9140-465af0f522f5" />
 
-### **5.2 Understanding override precedence**
+#### Understanding override precedence
 
 One of the most important concepts is understanding what happens when the merged mapping contains a key that is also explicitly defined in the receiving mapping.
 
@@ -531,7 +531,7 @@ jobs:
 
 This is particularly important when analyzing workflows that reuse common configurations but customize individual jobs.
 
-## **6. Merging multiple anchors**
+### 1.3.6 Merging multiple anchors
 
 YAML also allows you to merge multiple mappings into one mapping.
 
@@ -564,7 +564,7 @@ jobs:
 
 The receiving mapping inherits properties from both anchors.
 
-### **6.1 What happens when multiple anchors contain the same key?**
+#### **6.1 What happens when multiple anchors contain the same key?**
 
 Consider:
 
@@ -609,11 +609,11 @@ There are two precedence rules:
 1. Explicit mapping values override merged values.
 2. When multiple mappings are merged, earlier mappings in the merge sequence take precedence over later ones under YAML 1.1 merge-key semantics.
 
-## **7. Applying anchors and aliases to GitHub Actions**
+### 1.3.7 Applying anchors and aliases to GitHub Actions
 
 Now let's apply these concepts to a realistic Java/Spring CI workflow.
 
-### **Example: Java CI workflow**
+#### **Example: Java CI workflow**
 
 ```
 name: Java CI
@@ -659,7 +659,7 @@ env:
   APP_NAME: smart-sales-store
 ```
 
-### **Example using merge mappings**
+#### **Example using merge mappings**
 
 ```
 name: Java CI
@@ -689,7 +689,7 @@ The `build` job inherits a 15-minute timeout, while `integration-test` overrides
 
 **Exam interpretation:** When reading this workflow, you should recognize that the configuration is reused, not duplicated, and be able to determine the final configuration of each job.
 
-## **8. Important GitHub Actions limitation: merge keys are not supported**
+### **1.3.8 Important GitHub Actions limitation: merge keys are not supported**
 
 Important exam distinction
 
@@ -707,7 +707,7 @@ GitHub Changelog+2
 
 This means the previous merge-mapping examples are useful for understanding general YAML, but they should not be treated as valid GitHub Actions workflow configurations.
 
-### **8.1 Supported: anchors and aliases**
+#### **Supported: anchors and aliases**
 
 ```
 jobs:
@@ -728,7 +728,7 @@ jobs:
 
 This is supported. The `test` job reuses the environment mapping defined by `build`.
 
-### **8.2 Not supported: merge keys**
+#### **Not supported: merge keys**
 
 ```
 defaults: &defaults
@@ -754,7 +754,7 @@ Do not confuse these two features:
 
 **Exam takeaway:** Recognize merge mappings when analyzing YAML generally, but know that you cannot rely on `<<:` to merge configurations in GitHub Actions.
 
-## **9. Reusing complete job configurations**
+### **1.3.9 Reusing complete job configurations**
 
 Anchors can also reference an entire job, not just environment variables or individual settings.
 
@@ -807,9 +807,9 @@ The important distinction is that an alias reuses the referenced YAML node; it i
 
 If you need more flexible customization, consider reusable workflows, composite actions, or separate explicit job definitions.
 
-## **10. Common mistakes when interpreting anchors and aliases**
+### **1.3.10 Common mistakes when interpreting anchors and aliases**
 
-### **Mistake 1: Confusing anchor and alias**
+#### **Mistake 1: Confusing anchor and alias**
 
 ```
 env: &settings
@@ -824,7 +824,7 @@ env: *settings
 
 This references the anchor.
 
-### **Mistake 2: Referencing an undefined anchor**
+#### **Mistake 2: Referencing an undefined anchor**
 
 ```
 jobs:
@@ -840,7 +840,7 @@ The alias appears before its anchor definition.
 
 YAML aliases must reference an anchor that has already been defined in the document.
 
-### **Mistake 3: Assuming aliases perform deep customization**
+#### **Mistake 3: Assuming aliases perform deep customization**
 
 ```
 base: &base
@@ -854,7 +854,7 @@ jobs:
 
 The alias reuses the mapping. It does not automatically merge additional properties into that mapping.
 
-### **Mistake 4: Assuming anchors execute workflow logic**
+#### **Mistake 4: Assuming anchors execute workflow logic**
 
 Anchors and aliases only affect YAML configuration structure.
 
@@ -866,7 +866,7 @@ They do not:
 - Create dependencies between jobs.
 - Replace GitHub Actions expressions.
 
-### **Mistake 5: Confusing YAML anchors with reusable workflows**
+#### **Mistake 5: Confusing YAML anchors with reusable workflows**
 
 These are different mechanisms:
 
@@ -887,7 +887,7 @@ jobs:
 
 This is a workflow reuse mechanism, not a YAML alias.
 
-## **11. Practical exercise: expand a workflow**
+### **1.3.11 Practical exercise: expand a workflow**
 
 Analyze the following configuration:
 

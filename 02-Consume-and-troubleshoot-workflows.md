@@ -156,6 +156,84 @@ The execution hierarchy is:
 
 Important: A workflow run can contain multiple jobs, and each job can contain multiple steps. Logs are available at different levels of execution.
 
+### 1.2.3 Accessing workflow run history
+
+GitHub provides a graphical interface to inspect previous workflow executions.
+
+Navigation:
+1. Open your GitHub repository.
+2. Select the Actions tab.
+3. Choose a workflow from the left sidebar.
+4. Select a specific workflow run.
+5. Select the failed job.
+6. Expand the failed step to inspect its logs.
+
+<img width="869" height="497" alt="Screenshot from 2026-12-09 14-38-21" src="https://github.com/user-attachments/assets/a960a312-7b8e-4b05-866b-95f4d05a485b" />
+
+#### What information can you find?
+
+Information | Purpose
+-- | --
+Workflow name | Identifies the workflow
+Run number | Identifies a particular execution
+Triggering event | Shows why the workflow started
+Branch | Shows the branch being processed
+Commit SHA | Identifies the source code version
+Actor | Identifies who triggered the run
+Run status | Shows success, failure, cancellation, etc.
+Duration | Shows how long execution took
+Jobs | Shows individual job results
+
+### 1.2.4 Understanding workflow and job statuses
+
+GitHub Actions uses different statuses to communicate the execution result.
+
+Status | Meaning
+-- | --
+queued | Waiting for an available runner
+in_progress | Currently executing
+completed | Execution has finished
+success | Execution completed successfully
+failure | Execution failed
+cancelled | Execution was canceled
+skipped | Job or step was skipped
+neutral | Completed without a success or failure conclusion
+
+A distinction to understand:
+- Status: describes the current state of execution.
+- Conclusion: describes the final result after execution completes.
+
+For example:
+
+```text
+status: completed
+conclusion: failure
+```
+
+This means the workflow execution has finished, but something failed.
+
+#### How failures propagate
+
+Consider two jobs:
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./gradlew build
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deploying..."
+```
+
+If build fails, deploy is normally skipped because it depends on build.
+
+<img width="960" height="132" alt="Screenshot from 2026-12-09 14-42-31" src="https://github.com/user-attachments/assets/f478da69-00bf-4345-b878-e4b8c567be6b" />
+
 
 ## 1.3 Expand and interpret YAML anchors, aliases, and merge mappings when analyzing workflow configuration.
 

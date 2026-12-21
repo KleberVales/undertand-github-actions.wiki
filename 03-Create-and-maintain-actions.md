@@ -1,6 +1,7 @@
 # 1. Create and resolve custom actions
 
-## 1.1 Identify and implement action types (JavaScript, Docker, composite); understand the distribution of immutable actions across hosted executors and implications for version control and registry sources.
+## 1.1 Identify and implement action types (JavaScript, Docker, composite);  
+understand the distribution of immutable actions across hosted executors and implications for version control and registry sources.
 ## 1.2 Troubleshoot action execution problems and errors.
 
 # 2. Define action structure and metadata
